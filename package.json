@@ -10,6 +10,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
+    "test": "astro build && node --test \"tests/**/*.test.mjs\"",
     "cf-typegen": "wrangler types",
     "db:migrate:local": "wrangler d1 migrations apply contrlve-stats --local",
     "db:migrate:remote": "wrangler d1 migrations apply contrlve-stats --remote"

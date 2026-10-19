@@ -40,9 +40,11 @@ const firstRule = [
       </ol>
     </div>
     <div class="cta">
-      <Button href={watchHref}>Дивитись</Button>
       <Button href="/app">Завантажити гру</Button>
-      <a class="events-link" href="/events">Події</a>
+      <div class="cta-row">
+        <Button href={watchHref}>Дивитись</Button>
+        <a class="events-link" href="/events">Події</a>
+      </div>
     </div>
   </div>
   <div id="photos">
@@ -117,8 +119,13 @@ const firstRule = [
 
   .cta {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(12px, 2vw, 24px);
+  }
+
+  .cta-row {
+    display: flex;
     align-items: center;
     gap: clamp(12px, 2vw, 24px);
   }

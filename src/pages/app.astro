@@ -6,6 +6,7 @@ export const prerender = true;
 
 const APP_STORE_URL = "https://apps.apple.com/ua/app/%D0%BA%D0%BE%D0%BD%D1%82%D1%80%D0%BB%D0%B2%D0%B5/id6762404205";
 const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.razbeikov.contrlve";
+const SURVEY_URL = "https://docs.google.com/forms/d/e/1FAIpQLSfQIVrR8tcPw5OHkGcZk4KfQsm-hUbgQK9b3bOfwv_QRxnvbQ/viewform?usp=publish-editor"; // TODO: add survey link
 ---
 
 <Layout
@@ -26,7 +27,7 @@ const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.razbe
         Завантажуй гру КОНТРЛВЕ на свій телефон 
       </p>
       <div class="actions">
-        <a class="badge" href={APP_STORE_URL}>
+        <a class="badge" href={APP_STORE_URL} target="_blank">
           <img
             src="/app-store-badge-ua.svg"
             width="121"
@@ -35,7 +36,7 @@ const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.razbe
             loading="eager"
           />
         </a>
-        <a class="badge" href={GOOGLE_PLAY_URL}>
+        <a class="badge" href={GOOGLE_PLAY_URL} target="_blank">
           <img
             src="/google-play-badge-ua.svg"
             width="239"
@@ -45,6 +46,7 @@ const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.razbe
           />
         </a>
       </div>
+      <a class="survey-link" href={SURVEY_URL} target="_blank">Пройти опитування</a>
     </section>
   </main>
 </Layout>
@@ -122,5 +124,20 @@ const GOOGLE_PLAY_URL = "https://play.google.com/store/apps/details?id=com.razbe
     display: block;
     height: var(--badge-height);
     width: auto;
+  }
+
+  .survey-link {
+    font-family: Gothic;
+    font-size: 1rem;
+    color: #fff;
+    text-decoration: none;
+    opacity: 0.75;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.4);
+    padding-bottom: 2px;
+    transition: opacity 0.2s ease;
+  }
+
+  .survey-link:hover {
+    opacity: 1;
   }
 </style>

@@ -1,35 +1,19 @@
 ---
 import Layout from "../layouts/Layout.astro";
-import { Image } from "astro:assets";
 import logo from "../assets/logo.webp";
-import { getCollection } from "astro:content";
 import { SITE_NAME, SITE_URL } from "../consts";
-import { loadHiddenSlugsSafe } from "../lib/visibility";
+import { loadListedEventsSafe } from "../lib/events";
+import { posterUrl } from "../lib/posters";
 
-// Rendered per request, not prerendered: the list depends on the open/close
-// switches in /admin/visibility, which have to take effect on the next page
-// load rather than the next deploy.
+// Rendered per request, not prerendered: events are created, edited and hidden
+// from /admin/events, which has to take effect on the next page load rather
+// than the next deploy.
 export const prerender = false;
 
-const all = await getCollection("events");
-
-// Events an admin has closed. Reads as an empty set if the database is
-// unreachable, so the ticket page can never be emptied by an outage.
-const hidden = await loadHiddenSlugsSafe();
-
-// Decided per request too, so an event drops off the list the moment it starts.
-const now = Date.now();
-
-// Priority events come first; date order applies within each group, so the
-// list still reads chronologically wherever nothing is pinned.
-const upcoming = all
-  .filter((event) => !hidden.has(event.id))
-  .filter((event) => event.data.date.getTime() >= now)
-  .sort(
-    (a, b) =>
-      Number(b.data.priority) - Number(a.data.priority) ||
-      a.data.date.getTime() - b.data.date.getTime(),
-  );
+// Upcoming, not hidden, priority first and then by date. Reads as an empty list
+// if the database is unreachable, so an outage shows the "no events" message
+// rather than an error page.
+const upcoming = await loadListedEventsSafe();
 
 const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
   timeZone: "Europe/Kyiv",
@@ -42,23 +26,20 @@ const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
 const jsonLd = upcoming.map((event) => ({
   "@context": "https://schema.org",
   "@type": "Event",
-  name: event.data.title,
-  startDate: event.data.date.toISOString(),
-  eventStatus:
-    event.data.status === "cancelled"
-      ? "https://schema.org/EventCancelled"
-      : "https://schema.org/EventScheduled",
+  name: event.title,
+  startDate: new Date(event.startsAt).toISOString(),
+  eventStatus: "https://schema.org/EventScheduled",
   eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
   location: {
     "@type": "Place",
-    name: event.data.venue ?? event.data.city ?? "Київ",
-    address: event.data.address ?? event.data.city ?? "Київ",
+    name: event.venue ?? event.city,
+    address: event.city,
   },
   organizer: { "@type": "Organization", name: SITE_NAME, url: SITE_URL },
   url: `${SITE_URL}/events`,
 }));
 
-// A closed event has to disappear on the next request, so nothing — browser,
+// A hidden event has to disappear on the next request, so nothing — browser,
 // CDN or proxy — may hold on to a copy of the list.
 Astro.response.headers.set("Cache-Control", "no-store");
 ---
@@ -93,58 +74,36 @@ Astro.response.headers.set("Cache-Control", "no-store");
       {
         upcoming.length > 0 && (
           <div class="grid">
-            {upcoming.map((event) => {
-              // A card is a link only when there is somewhere to send people.
-              const clickable =
-                event.data.status === "upcoming" && Boolean(event.data.url);
-              const Tag = clickable ? "a" : "div";
+            {upcoming.map((event) => (
+              <a
+                class="event"
+                data-slug={event.slug}
+                href={`/go/${event.slug}`}
+                target="_blank"
+                rel="nofollow noopener"
+              >
+                <div class="cover">
+                  {event.coverKey ? (
+                    <img
+                      src={posterUrl(event.coverKey)}
+                      alt={event.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <img class="cover-fallback" src={logo.src} alt="" />
+                  )}
+                </div>
 
-              return (
-                <Tag
-                  class:list={["event", { "is-static": !clickable }]}
-                  data-slug={event.id}
-                  href={clickable ? `/go/${event.id}` : undefined}
-                  target={clickable ? "_blank" : undefined}
-                  rel={clickable ? "nofollow noopener" : undefined}
-                >
-                  <div class="cover">
-                    {event.data.cover ? (
-                      <Image
-                        src={event.data.cover}
-                        alt={event.data.title}
-                        widths={[240, 480, 720, 960]}
-                        {/* Mobile: 85% of the scroller's content box, which is
-                            the viewport less .wrap and .grid padding (52px).
-                            Desktop: --card-width caps at 200px. */}
-                        sizes="(max-width: 600px) calc(85vw - 44px), 200px"
-                      />
-                    ) : (
-                      <img class="cover-fallback" src={logo.src} alt="" />
-                    )}
-                    {event.data.status !== "upcoming" && (
-                      <span class="badge">
-                        {event.data.status === "soldout"
-                          ? "Місць немає"
-                          : "Скасовано"}
-                      </span>
-                    )}
-                  </div>
-
-                  <div class="body">
-                    <p class="title">{event.data.title}</p>
-                    <p class="date">{dateFormatter.format(event.data.date)}</p>
-                    {(event.data.venue || event.data.city) && (
-                      <p class="where">
-                        {[event.data.venue, event.data.city]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    )}
-                    {event.data.note && <p class="note">{event.data.note}</p>}
-                  </div>
-                </Tag>
-              );
-            })}
+                <div class="body">
+                  <p class="title">{event.title}</p>
+                  <p class="date">{dateFormatter.format(event.startsAt)}</p>
+                  <p class="where">
+                    {[event.venue, event.city].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+              </a>
+            ))}
           </div>
         )
       }
@@ -309,19 +268,7 @@ Astro.response.headers.set("Cache-Control", "no-store");
     outline-offset: 3px;
   }
 
-  /* Not clickable: no ticket link, or sold out / cancelled. */
-  .event.is-static {
-    opacity: 0.65;
-  }
-
-  .event.is-static:hover {
-    transform: none;
-    border-color: rgba(255, 255, 255, 0.08);
-    box-shadow: none;
-  }
-
   .cover {
-    position: relative;
     /* Matches the 9:16 story posters the show produces, so a full-bleed poster
        is never centre-cropped into losing its sponsor logos or bottom badge. */
     aspect-ratio: 9 / 16;
@@ -346,16 +293,6 @@ Astro.response.headers.set("Cache-Control", "no-store");
     opacity: 0.55;
   }
 
-  .badge {
-    position: absolute;
-    top: 8px;
-    left: 8px;
-    padding: 0.2rem 0.6rem;
-    border-radius: 999px;
-    background: rgba(10, 10, 10, 0.85);
-    font-size: 0.7rem;
-  }
-
   .body {
     display: flex;
     flex-direction: column;
@@ -375,17 +312,11 @@ Astro.response.headers.set("Cache-Control", "no-store");
     color: #e5091a;
   }
 
-  .where,
-  .note {
+  .where {
     margin: 0;
     font-size: 0.75rem;
     opacity: 0.6;
     line-height: 1.3;
-  }
-
-  .note {
-    color: #e5091a;
-    opacity: 1;
   }
 
   /* Phones. Kept as a plain top-level query rather than nested inside each

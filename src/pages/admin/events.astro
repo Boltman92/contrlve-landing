@@ -1,0 +1,870 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import AdminNav from "../../components/AdminNav.astro";
+import Button from "../../components/Button.astro";
+import { loadClicksBySlug, rangeStart } from "../../lib/stats";
+import {
+  EventsUnavailableError,
+  createEvent,
+  loadEvent,
+  loadUpcomingEvents,
+  setHidden,
+  updateEvent,
+  type EventRecord,
+} from "../../lib/events";
+import {
+  PostersUnavailableError,
+  loadPosters,
+  posterUrl,
+  savePoster,
+  type Poster,
+} from "../../lib/posters";
+import {
+  DEFAULT_TITLE,
+  MAX_POSTER_BYTES,
+  POSTER_HEAD_BYTES,
+  formatKyivLocal,
+  parseEventForm,
+  posterProblem,
+  type EventFormErrors,
+  type EventFormValues,
+} from "../../lib/event-form";
+
+export const prerender = false;
+
+// Missing table, binding or namespace: shown as runnable instructions instead
+// of a 500, the same way /admin/stats does.
+const setupHints = new Set<string>();
+function setupFailure(error: unknown): void {
+  if (
+    error instanceof EventsUnavailableError ||
+    error instanceof PostersUnavailableError
+  ) {
+    setupHints.add(error.hint);
+  } else {
+    throw error;
+  }
+}
+
+const blank: EventFormValues = {
+  title: DEFAULT_TITLE,
+  startsAt: "",
+  city: "",
+  venue: "",
+  url: "",
+  priority: false,
+};
+
+// The editor's state. A rejected submit comes back with everything as typed;
+// only the chosen file has to be picked again, which browsers do not allow a
+// page to refill.
+let values = blank;
+let coverKey: string | null = null;
+let errors: EventFormErrors = {};
+let coverError: string | null = null;
+/** Set while editing an existing event rather than creating one. */
+let editing: EventRecord | null = null;
+
+let posters: Poster[] = [];
+try {
+  posters = await loadPosters();
+} catch (error) {
+  setupFailure(error);
+}
+
+// A cross-site POST is already refused twice over before this runs: Astro's
+// checkOrigin rejects a form submission from another origin, and the SameSite=Lax
+// session cookie is not sent with one in the first place.
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const intent = String(form.get("intent") ?? "");
+  const slug = String(form.get("slug") ?? "");
+
+  try {
+    if (intent === "hide") {
+      await setHidden(slug, form.get("hidden") === "1");
+      // Post/redirect/get: a refresh must not re-submit the switch.
+      return Astro.redirect("/admin/events", 303);
+    }
+
+    if (intent === "update") {
+      editing = await loadEvent(slug);
+      if (!editing) return new Response("Not Found", { status: 404 });
+    } else if (intent !== "create") {
+      return new Response("Bad Request", { status: 400 });
+    }
+
+    const parsed = parseEventForm(form, Date.now());
+    values = parsed.values;
+    errors = parsed.ok ? {} : parsed.errors;
+
+    // A new file wins over the picker; the page's script keeps the two
+    // mutually exclusive, and this is what applies without it.
+    const file = form.get("cover_file");
+    const upload = file instanceof File && file.size > 0 ? file : null;
+    const chosen = String(form.get("cover") ?? "");
+    coverKey = chosen || null;
+
+    if (upload) {
+      const head = new Uint8Array(
+        await upload.slice(0, POSTER_HEAD_BYTES).arrayBuffer(),
+      );
+      coverError = posterProblem(upload.size, head);
+    } else if (coverKey && !posters.some((poster) => poster.key === coverKey)) {
+      coverError = "Такого постера немає.";
+      coverKey = null;
+    }
+
+    // Uploaded only once everything else checks out, so a rejected form never
+    // leaves a poster behind that nothing uses.
+    if (parsed.ok && !coverError) {
+      const cover = upload
+        ? await savePoster(new Uint8Array(await upload.arrayBuffer()), upload.name)
+        : coverKey;
+      if (editing) await updateEvent(editing.slug, parsed.input, cover);
+      else await createEvent(parsed.input, cover);
+      return Astro.redirect("/admin/events", 303);
+    }
+  } catch (error) {
+    setupFailure(error);
+  }
+} else {
+  const slug = Astro.url.searchParams.get("edit");
+  if (slug) {
+    try {
+      editing = await loadEvent(slug);
+    } catch (error) {
+      setupFailure(error);
+    }
+    if (editing) {
+      values = {
+        title: editing.title,
+        startsAt: formatKyivLocal(editing.startsAt),
+        city: editing.city,
+        venue: editing.venue ?? "",
+        url: editing.url,
+        priority: editing.priority,
+      };
+      coverKey = editing.coverKey;
+    }
+  }
+}
+
+let events: EventRecord[] = [];
+try {
+  events = await loadUpcomingEvents();
+} catch (error) {
+  setupFailure(error);
+}
+
+// All-time clicks, so the switch sits next to the traffic it affects.
+const clicks = await loadClicksBySlug(rangeStart("all"));
+
+const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
+  timeZone: "Europe/Kyiv",
+  day: "numeric",
+  month: "long",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const maxPosterKb = MAX_POSTER_BYTES / 1024;
+
+Astro.response.headers.set("Cache-Control", "no-store");
+---
+
+<Layout title="Події" noindex>
+  <main class="wrap">
+    <div class="panel">
+      <AdminNav current="events" />
+
+      <header>
+        <h1>Події</h1>
+        <p class="sub">
+          Усе, що тут збережено, з'являється на /events одразу, деплой не
+          потрібен. Прихована подія зникає зі сторінки, а її посилання /go/…
+          веде назад на список замість каси.
+        </p>
+      </header>
+
+      {[...setupHints].map((hint) => <p class="hint">{hint}</p>)}
+
+      <section class="editor" id="editor">
+        <div class="editor-head">
+          <h2>{editing ? "Редагування" : "Нова подія"}</h2>
+          {editing && <span class="slug">{editing.slug}</span>}
+          {editing && <a class="cancel" href="/admin/events">Скасувати</a>}
+        </div>
+
+        <form method="post" enctype="multipart/form-data" class="fields">
+          <input type="hidden" name="intent" value={editing ? "update" : "create"} />
+          {editing && <input type="hidden" name="slug" value={editing.slug} />}
+
+          <label class="field">
+            <span class="label">Дата й час (Київ)</span>
+            <input
+              type="datetime-local"
+              name="starts_at"
+              value={values.startsAt}
+              required
+            />
+            {errors.startsAt && <span class="error">{errors.startsAt}</span>}
+          </label>
+
+          <label class="field">
+            <span class="label">Місто</span>
+            <input type="text" name="city" value={values.city} maxlength="80" required />
+            {errors.city && <span class="error">{errors.city}</span>}
+          </label>
+
+          <label class="field">
+            <span class="label">Місце <span class="optional">необов'язково</span></span>
+            <input type="text" name="venue" value={values.venue} maxlength="120" />
+          </label>
+
+          <label class="field">
+            <span class="label">Назва</span>
+            <input
+              type="text"
+              name="title"
+              value={values.title}
+              placeholder={DEFAULT_TITLE}
+              maxlength="120"
+            />
+          </label>
+
+          <label class="field wide">
+            <span class="label">Посилання на квитки</span>
+            <input
+              type="url"
+              name="url"
+              value={values.url}
+              placeholder="https://"
+              required
+            />
+            {errors.url && <span class="error">{errors.url}</span>}
+          </label>
+
+          <label class="check wide">
+            <input type="checkbox" name="priority" value="1" checked={values.priority} />
+            Закріпити на початку списку
+          </label>
+
+          <fieldset class="field wide">
+            <legend class="label">Постер</legend>
+            <div class="posters">
+              <label class="poster">
+                <input type="radio" name="cover" value="" checked={coverKey === null} />
+                <span class="thumb none">Логотип</span>
+              </label>
+              {
+                posters.map((poster) => (
+                  <label class="poster" title={poster.name}>
+                    <input
+                      type="radio"
+                      name="cover"
+                      value={poster.key}
+                      checked={coverKey === poster.key}
+                    />
+                    <img class="thumb" src={posterUrl(poster.key)} alt={poster.name} loading="lazy" />
+                  </label>
+                ))
+              }
+            </div>
+            <div class="upload">
+              <span class="label">або завантаж новий</span>
+              <input type="file" name="cover_file" accept=".webp,image/webp" data-poster-file />
+              <span class="note">
+                Лише .webp, до {maxPosterKb} КБ. Кадр 9:16 (1080×1920) показується
+                повністю, інші пропорції обрізаються по центру.
+              </span>
+              <span class="error" data-poster-error>{coverError}</span>
+            </div>
+          </fieldset>
+
+          <div class="actions wide">
+            <Button>{editing ? "Зберегти" : "Створити подію"}</Button>
+          </div>
+        </form>
+      </section>
+
+      {
+        events.length === 0 && setupHints.size === 0 && (
+          <p class="empty">Немає майбутніх подій — створи першу вище.</p>
+        )
+      }
+
+      {
+        events.length > 0 && (
+          <ul class="events">
+            {events.map((event) => {
+              const stats = clicks.get(event.slug);
+
+              return (
+                <li class:list={["event", { off: event.hidden }]}>
+                  {event.coverKey ? (
+                    <img class="mini" src={posterUrl(event.coverKey)} alt="" loading="lazy" />
+                  ) : (
+                    <span class="mini" />
+                  )}
+
+                  <div class="info">
+                    <p class="title">
+                      {event.title}
+                      {event.priority && <span class="pin">закріплено</span>}
+                    </p>
+                    <p class="meta">
+                      {dateFormatter.format(event.startsAt)}
+                      {` · ${[event.venue, event.city].filter(Boolean).join(", ")}`}
+                    </p>
+                    <p class="slug">{event.slug}</p>
+                    <a class="edit" href={`/admin/events?edit=${encodeURIComponent(event.slug)}#editor`}>
+                      Редагувати
+                    </a>
+                  </div>
+
+                  <a
+                    class="clicks"
+                    href="/admin/stats?range=all"
+                    title="Відкрити статистику"
+                  >
+                    <span class="value">{stats?.clicks ?? 0}</span>
+                    <span class="label">кліків</span>
+                  </a>
+
+                  <form method="post" class="toggle">
+                    <input type="hidden" name="intent" value="hide" />
+                    <input type="hidden" name="slug" value={event.slug} />
+                    <input type="hidden" name="hidden" value={event.hidden ? "0" : "1"} />
+                    <button
+                      type="submit"
+                      class:list={["switch", { on: !event.hidden }]}
+                      role="switch"
+                      aria-checked={!event.hidden}
+                      aria-label={`${event.hidden ? "Показати" : "Приховати"} подію ${event.title}`}
+                    >
+                      <span class="knob" />
+                    </button>
+                    <span class="state">{event.hidden ? "Приховано" : "На сайті"}</span>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      }
+
+      <footer>
+        <a href="/admin/stats">Статистика</a>
+        <a href="/events" target="_blank" rel="noopener">Подивитись /events</a>
+        <a href="/admin/logout">Вийти</a>
+      </footer>
+    </div>
+  </main>
+</Layout>
+
+<script>
+  // Instant feedback only: the Worker repeats the same check on submit, and the
+  // page works without this script.
+  import { POSTER_HEAD_BYTES, posterProblem } from "../../lib/event-form";
+
+  const input = document.querySelector<HTMLInputElement>("[data-poster-file]");
+  const message = document.querySelector<HTMLElement>("[data-poster-error]");
+  const radios = document.querySelectorAll<HTMLInputElement>('input[name="cover"]');
+
+  input?.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    let problem: string | null = null;
+    if (file) {
+      const head = new Uint8Array(
+        await file.slice(0, POSTER_HEAD_BYTES).arrayBuffer(),
+      );
+      problem = posterProblem(file.size, head);
+      // A new file replaces whatever was picked above.
+      for (const radio of radios) radio.checked = false;
+    }
+    input.setCustomValidity(problem ?? "");
+    if (message) message.textContent = problem ?? "";
+  });
+
+  // Picking an existing poster drops a chosen file, so what is highlighted is
+  // what gets saved.
+  for (const radio of radios) {
+    radio.addEventListener("change", () => {
+      if (!input) return;
+      input.value = "";
+      input.setCustomValidity("");
+      if (message) message.textContent = "";
+    });
+  }
+</script>
+
+<style>
+  @font-face {
+    font-family: Gothic;
+    src: url("/SocialGothicBold.otf");
+    font-display: swap;
+  }
+
+  .wrap {
+    min-height: 100dvh;
+    padding: 24px;
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    font-family: Gothic;
+    color: #fff;
+  }
+
+  .panel {
+    width: 100%;
+    max-width: 860px;
+    padding: 28px;
+    box-sizing: border-box;
+    background: rgba(10, 10, 10, 0.8);
+    border-radius: 16px;
+    backdrop-filter: blur(6px);
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(1.3rem, 4vw, 1.9rem);
+    font-weight: inherit;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: inherit;
+  }
+
+  .sub {
+    margin: 6px 0 0;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    opacity: 0.5;
+  }
+
+  .hint {
+    margin: 0;
+    padding: 12px 16px;
+    border-radius: 12px;
+    background: rgba(229, 9, 26, 0.15);
+    border: 1px solid rgba(229, 9, 26, 0.4);
+    line-height: 1.5;
+    font-size: 0.9rem;
+  }
+
+  .empty {
+    margin: 0;
+    opacity: 0.5;
+    font-size: 0.9rem;
+  }
+
+  /* Editor */
+
+  .editor {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 20px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .editor-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .cancel {
+    margin-left: auto;
+    color: #fff;
+    opacity: 0.7;
+    font-size: 0.85rem;
+  }
+
+  .fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .wide {
+    grid-column: 1 / -1;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .label {
+    padding: 0;
+    font-size: 0.8rem;
+    opacity: 0.7;
+  }
+
+  .optional {
+    opacity: 0.6;
+  }
+
+  .field input[type="text"],
+  .field input[type="url"],
+  .field input[type="datetime-local"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.6rem 0.9rem;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    font-family: Gothic;
+    font-size: 0.95rem;
+    color-scheme: dark;
+  }
+
+  .field input:focus,
+  .check input:focus-visible,
+  .poster input:focus-visible + .thumb {
+    outline: 2px solid #e5091a;
+    outline-offset: 2px;
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+
+  .check input {
+    width: 18px;
+    height: 18px;
+    accent-color: #e5091a;
+  }
+
+  .error {
+    color: #e5091a;
+    font-size: 0.8rem;
+  }
+
+  .error:empty {
+    display: none;
+  }
+
+  .note {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    opacity: 0.5;
+  }
+
+  .posters {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+    gap: 10px;
+  }
+
+  .poster {
+    cursor: pointer;
+  }
+
+  /* The radio itself stays in the form for keyboard use; the thumbnail is
+     what shows the choice. */
+  .poster input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .thumb {
+    display: block;
+    width: 100%;
+    aspect-ratio: 9 / 16;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 2px solid transparent;
+    opacity: 0.6;
+    transition:
+      opacity 0.15s ease,
+      border-color 0.15s ease;
+  }
+
+  .thumb.none {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    background: linear-gradient(160deg, #2a0206, #0a0a0a);
+    font-size: 0.7rem;
+  }
+
+  .poster:hover .thumb {
+    opacity: 0.9;
+  }
+
+  .poster input:checked + .thumb {
+    opacity: 1;
+    border-color: #e5091a;
+  }
+
+  .upload {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .upload input[type="file"] {
+    font-family: Gothic;
+    font-size: 0.85rem;
+    color: #fff;
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+
+  /* List */
+
+  .events {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .event {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+  }
+
+  /* Hidden events stay legible — they are the ones most likely to be shown
+     again — but read as switched off at a glance. */
+  .event.off .mini,
+  .event.off .info,
+  .event.off .clicks {
+    opacity: 0.45;
+  }
+
+  .mini {
+    display: block;
+    width: 36px;
+    aspect-ratio: 9 / 16;
+    object-fit: cover;
+    border-radius: 4px;
+    background: linear-gradient(160deg, #2a0206, #0a0a0a);
+  }
+
+  .info {
+    min-width: 0;
+  }
+
+  .title {
+    margin: 0;
+    font-size: 0.95rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .pin {
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    font-size: 0.65rem;
+    opacity: 0.7;
+  }
+
+  .meta {
+    margin: 4px 0 0;
+    font-size: 0.85rem;
+    color: #e5091a;
+  }
+
+  .slug {
+    margin: 2px 0 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    opacity: 0.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .edit {
+    display: inline-block;
+    margin-top: 6px;
+    font-size: 0.8rem;
+    color: #fff;
+    opacity: 0.7;
+  }
+
+  .edit:hover {
+    opacity: 1;
+  }
+
+  .clicks {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    color: #fff;
+    text-decoration: none;
+  }
+
+  .clicks:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .clicks .value {
+    font-size: 1.2rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .clicks .label {
+    font-size: 0.7rem;
+    opacity: 0.5;
+  }
+
+  .toggle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    min-width: 72px;
+  }
+
+  /* Plain form submit: the page has to work with no client JavaScript, so the
+     switch is a button that posts and the server re-renders the new state. */
+  .switch {
+    width: 52px;
+    height: 30px;
+    padding: 3px;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    cursor: pointer;
+    display: flex;
+    justify-content: flex-start;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease;
+  }
+
+  .switch.on {
+    background: #e5091a;
+    border-color: #e5091a;
+    justify-content: flex-end;
+  }
+
+  .switch:hover {
+    border-color: rgba(255, 255, 255, 0.5);
+  }
+
+  .switch:focus-visible {
+    outline: 2px solid #e5091a;
+    outline-offset: 3px;
+  }
+
+  .knob {
+    display: block;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #fff;
+  }
+
+  .state {
+    font-size: 0.7rem;
+    opacity: 0.6;
+  }
+
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 0.85rem;
+  }
+
+  footer a {
+    color: #fff;
+    opacity: 0.7;
+  }
+
+  footer a:hover {
+    opacity: 1;
+  }
+
+  @media (max-width: 560px) {
+    .wrap {
+      padding: 12px;
+    }
+
+    .panel {
+      padding: 18px 14px;
+    }
+
+    .editor {
+      padding: 16px 12px;
+    }
+
+    .fields {
+      grid-template-columns: 1fr;
+    }
+
+    /* The switch keeps its own column on the right, the click count moves
+       under the title rather than squeezing everything into one row. */
+    .event {
+      grid-template-columns: auto 1fr auto;
+      gap: 10px;
+    }
+
+    .mini {
+      grid-row: 1 / span 2;
+    }
+
+    .clicks {
+      grid-row: 2;
+      grid-column: 2;
+      flex-direction: row;
+      align-items: baseline;
+      gap: 6px;
+      padding: 0;
+      align-self: start;
+    }
+
+    .clicks .value {
+      font-size: 0.95rem;
+    }
+
+    .toggle {
+      grid-row: 1 / span 2;
+      grid-column: 3;
+    }
+  }
+</style>

@@ -1,14 +1,13 @@
 import type { APIContext } from "astro";
-import { getEntry } from "astro:content";
 import { trackHit } from "../../lib/analytics";
-import { loadHiddenSlugsSafe } from "../../lib/visibility";
+import { loadEventSafe } from "../../lib/events";
 
 export const prerender = false;
 
 /**
  * Tracked ticket redirect: /go/<event-slug> -> the event's external URL.
  *
- * The destination is resolved from the events collection, never from the query
+ * The destination is resolved from the events table, never from the query
  * string, so this cannot be used as an open redirect.
  */
 export async function GET(context: APIContext): Promise<Response> {
@@ -17,22 +16,16 @@ export async function GET(context: APIContext): Promise<Response> {
   const fallback = new URL("/events", context.url).href;
   if (!eventSlug) return redirect(fallback);
 
-  const entry = await getEntry("events", eventSlug);
-  // A cancelled or sold-out event must not send anyone to a payment link, even
-  // if the URL is still shared somewhere.
-  if (!entry?.data.url || entry.data.status !== "upcoming") {
-    return redirect(fallback);
-  }
-
-  // Same for an event closed from /admin/visibility. Its card is gone from
-  // /events, so the link that used to reach it stops working too — otherwise
-  // closing an event would still leave the payment page one shared link away.
-  const hidden = await loadHiddenSlugsSafe();
-  if (hidden.has(eventSlug)) return redirect(fallback);
+  // An event hidden from /admin/events has no card on /events, so the link
+  // that used to reach it stops working too — otherwise hiding an event would
+  // still leave the payment page one shared link away. Any database failure
+  // lands on the list as well.
+  const event = await loadEventSafe(eventSlug);
+  if (!event || event.hidden) return redirect(fallback);
 
   trackHit(context, { kind: "click", eventSlug });
 
-  return redirect(entry.data.url);
+  return redirect(event.url);
 }
 
 function redirect(location: string): Response {

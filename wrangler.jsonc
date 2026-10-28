@@ -19,5 +19,15 @@
 			"database_name": "contrlve-stats",
 			"database_id": "091840c4-afc6-4fbb-9ef0-568d14d97390"
 		}
+	],
+	// Event posters, uploaded from /admin/events and served from /posters/<key>.
+	// The binding MUST stay named "POSTERS" — that is what the code reads as
+	// env.POSTERS. Create the namespace with `npx wrangler kv namespace create
+	// POSTERS` and paste the id it prints here.
+	"kv_namespaces": [
+		{
+			"binding": "POSTERS",
+			"id": "01b343f29a404c3db1b9d30f445f4ada"
+		}
 	]
 }

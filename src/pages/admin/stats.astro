@@ -1,7 +1,6 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import AdminNav from "../../components/AdminNav.astro";
-import { getCollection } from "astro:content";
 import {
   BREAKDOWNS,
   RANGES,
@@ -13,6 +12,7 @@ import {
   type RangeKey,
   type Stats,
 } from "../../lib/stats";
+import { loadEventTitles } from "../../lib/events";
 
 export const prerender = false;
 
@@ -29,11 +29,10 @@ try {
   else throw error;
 }
 
-// Slugs come from the database; the collection supplies human titles for the
-// ones that still exist.
-const events = await getCollection("events");
-const titleOf = (slug: string) =>
-  events.find((event) => event.id === slug)?.data.title ?? slug;
+// Clicks are counted by slug; the events table supplies human titles for the
+// ones it has. Events from before it show their slug.
+const titles = await loadEventTitles();
+const titleOf = (slug: string) => titles.get(slug) ?? slug;
 
 // Not a conversion rate: cards open in a new tab, so one page view can produce
 // several clicks and this legitimately goes above 1.
@@ -197,7 +196,7 @@ Astro.response.headers.set("Cache-Control", "no-store");
 
       <footer>
         <a href={`/admin/stats.csv?range=${range}`}>Завантажити CSV</a>
-        <a href="/admin/visibility">Видимість подій</a>
+        <a href="/admin/events">Події</a>
         <a href="/admin/logout">Вийти</a>
       </footer>
     </div>

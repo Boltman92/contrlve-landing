@@ -1,14 +1,14 @@
 ---
 interface Props {
   /** Page the nav is rendered on, so its own tab reads as the current one. */
-  current: "stats" | "visibility";
+  current: "stats" | "events";
 }
 
 const { current } = Astro.props;
 
 const tabs = [
   { key: "stats", href: "/admin/stats", label: "Статистика" },
-  { key: "visibility", href: "/admin/visibility", label: "Видимість" },
+  { key: "events", href: "/admin/events", label: "Події" },
 ] as const;
 ---
 

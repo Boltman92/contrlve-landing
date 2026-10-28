@@ -198,11 +198,11 @@ export async function loadStats(since: number): Promise<Stats> {
 
 /**
  * Click counts keyed by event slug — the same figure the dashboard shows,
- * for surfaces that need only the numbers. Used by /admin/visibility so the
- * decision to close an event sits next to the traffic it is getting.
+ * for surfaces that need only the numbers. Used by /admin/events so the
+ * decision to hide an event sits next to the traffic it is getting.
  *
  * Never throws: the numbers are context there, and an event must stay
- * switchable even before the analytics migration has been applied.
+ * editable even before the analytics migration has been applied.
  */
 export async function loadClicksBySlug(
   since: number,

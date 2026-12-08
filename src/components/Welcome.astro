@@ -62,6 +62,19 @@ const firstRule = [
   }
 </script>
 
+<script>
+  // Easter egg: clicking any resident's photo opens the hidden fighting game.
+  // Deliberately no cursor/hover hint — it should be discovered by accident.
+  const GAME_HREF = "/mortal-combat/";
+  const { gtag } = window as { gtag?: (...args: unknown[]) => void };
+  document.querySelectorAll<HTMLImageElement>("#photos .photo").forEach((photo) => {
+    photo.addEventListener("click", () => {
+      gtag?.("event", "easter_egg_open", { resident: photo.id });
+      window.location.href = GAME_HREF;
+    });
+  });
+</script>
+
 <style>
   @font-face {
     font-family: Gothic;

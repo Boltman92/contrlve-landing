@@ -13,20 +13,36 @@ const label = href.replace(/^https?:\/\//, "");
 
 <span class="adm-short">
   <a class="adm-mono" href={href} target="_blank" rel="noopener">{label}</a>
-  <button type="button" class="adm-copy" data-copy={href}>Копіювати</button>
+  <button type="button" class="adm-copy" data-copy={href} aria-label="Копіювати посилання" title="Копіювати">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+    </svg>
+  </button>
 </span>
 
 <script>
+  const CHECK =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>';
+  const CROSS =
+    '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"></path></svg>';
+
   document.addEventListener("click", async (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
     if (!button) return;
-    const original = button.textContent;
+    const original = button.innerHTML;
+    const title = button.title;
     try {
       await navigator.clipboard.writeText(button.dataset.copy ?? "");
-      button.textContent = "Скопійовано";
+      button.innerHTML = CHECK;
+      button.title = "Скопійовано";
     } catch {
-      button.textContent = "Не вдалося";
+      button.innerHTML = CROSS;
+      button.title = "Не вдалося скопіювати";
     }
-    setTimeout(() => (button.textContent = original), 1500);
+    setTimeout(() => {
+      button.innerHTML = original;
+      button.title = title;
+    }, 1500);
   });
 </script>

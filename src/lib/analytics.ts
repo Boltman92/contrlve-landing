@@ -28,11 +28,13 @@ const VISITOR_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 
 export type HitKind = "view" | "click";
 
-export interface Hit {
+/**
+ * What is recorded about any visit, whichever table it ends up in: when, who
+ * (a random cookie id), coarse geo, and the device/os/browser parsed from the
+ * User-Agent. Never an IP address, never the raw User-Agent.
+ */
+export interface Visit {
   ts: number;
-  kind: HitKind;
-  event_slug: string;
-  link_id: string | null;
   visitor_id: string;
   country: string | null;
   region: string | null;
@@ -44,10 +46,22 @@ export interface Hit {
   browser: string | null;
   referrer_host: string | null;
   referrer: string | null;
+  lang: string | null;
+}
+
+/** A row of event_hits. */
+export interface Hit extends Visit {
+  kind: HitKind;
+  event_slug: string;
+  link_id: string | null;
   utm_source: string | null;
   utm_medium: string | null;
   utm_campaign: string | null;
-  lang: string | null;
+}
+
+/** A row of link_clicks: one visit to a short link. */
+export interface LinkClick extends Visit {
+  code: string;
 }
 
 /** Subset of Cloudflare's request.cf we care about. */
@@ -136,24 +150,28 @@ function trimmed(value: string | null | undefined, max = 255): string | null {
   return v === "" ? null : v.slice(0, max);
 }
 
-export interface BuildHitOptions {
+export interface BuildVisitOptions {
+  /** Referrer reported by the client (views only) — the header would just be our own page. */
+  referrerOverride?: string | null;
+}
+
+export interface BuildHitOptions extends BuildVisitOptions {
   kind: HitKind;
   eventSlug: string;
   linkId?: string | null;
-  /** Referrer reported by the client (views only) — the header would just be our own page. */
-  referrerOverride?: string | null;
   /** UTM source when it comes from a beacon body rather than the URL. */
   utmOverride?: Record<string, string | null> | null;
 }
 
 /**
- * Builds a row, or returns null when the request should not be counted
- * (a bot, or a browser prefetch that no human ever saw).
+ * The part of a row every table shares, or null when the request should not be
+ * counted (a bot or link-preview fetcher, or a browser prefetch that no human
+ * ever saw).
  */
-export function buildHit(
+export function buildVisit(
   context: TrackContext,
-  options: BuildHitOptions,
-): Hit | null {
+  options: BuildVisitOptions = {},
+): Visit | null {
   const { request, url } = context;
   const ua = request.headers.get("user-agent") ?? "";
   if (isBot(ua)) return null;
@@ -165,8 +183,8 @@ export function buildHit(
   const cf = (request as unknown as { cf?: EdgeGeo }).cf ?? {};
   const { device, os, browser } = parseUserAgent(ua);
 
-  // For a click the Referer is our own /events page, which tells us nothing —
-  // keep only genuinely external referrers.
+  // For an event click the Referer is our own /events page, which tells us
+  // nothing — keep only genuinely external referrers.
   const rawReferrer =
     options.referrerOverride ?? request.headers.get("referer") ?? null;
   let referrer: string | null = null;
@@ -183,17 +201,8 @@ export function buildHit(
     }
   }
 
-  const utm = options.utmOverride ?? {
-    utm_source: url.searchParams.get("utm_source"),
-    utm_medium: url.searchParams.get("utm_medium"),
-    utm_campaign: url.searchParams.get("utm_campaign"),
-  };
-
   return {
     ts: Date.now(),
-    kind: options.kind,
-    event_slug: options.eventSlug,
-    link_id: options.linkId ?? null,
     visitor_id: getVisitorId(context),
     country: trimmed(cf.country, 8),
     region: trimmed(cf.region, 80),
@@ -205,10 +214,32 @@ export function buildHit(
     browser,
     referrer_host: referrerHost,
     referrer,
+    lang: trimmed(request.headers.get("accept-language")?.split(",")[0], 16),
+  };
+}
+
+/** An event_hits row, or null when the request should not be counted. */
+export function buildHit(
+  context: TrackContext,
+  options: BuildHitOptions,
+): Hit | null {
+  const visit = buildVisit(context, options);
+  if (!visit) return null;
+
+  const utm = options.utmOverride ?? {
+    utm_source: context.url.searchParams.get("utm_source"),
+    utm_medium: context.url.searchParams.get("utm_medium"),
+    utm_campaign: context.url.searchParams.get("utm_campaign"),
+  };
+
+  return {
+    ...visit,
+    kind: options.kind,
+    event_slug: options.eventSlug,
+    link_id: options.linkId ?? null,
     utm_source: trimmed(utm.utm_source, 120),
     utm_medium: trimmed(utm.utm_medium, 120),
     utm_campaign: trimmed(utm.utm_campaign, 120),
-    lang: trimmed(request.headers.get("accept-language")?.split(",")[0], 16),
   };
 }
 
@@ -221,58 +252,90 @@ const INSERT_SQL = `INSERT INTO event_hits (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 /**
- * Writes the row outside the response path. Analytics must never delay a ticket
+ * Runs an insert outside the response path. Analytics must never delay a
  * redirect, and a database problem must never break one either — hence
- * waitUntil plus a swallowed error.
+ * waitUntil plus a swallowed error, and a try/catch for a missing binding.
  */
-export function recordHit(context: TrackContext, hit: Hit | null): void {
-  if (!hit) return;
-
-  // Analytics must never be able to break a ticket link, so every failure path
-  // here — a missing binding included — is swallowed.
+function writeRow(
+  context: TrackContext,
+  table: string,
+  sql: string,
+  values: unknown[],
+): void {
   try {
-    recordHitUnsafe(context, hit);
+    const write = env.DB.prepare(sql)
+      .bind(...values)
+      .run()
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          console.error(`${table} insert failed`, error);
+        },
+      );
+
+    // cfContext is absent when prerendering; the write still runs, just unsupervised.
+    context.locals.cfContext?.waitUntil(write);
   } catch (error) {
-    console.error("event_hits insert failed", error);
+    console.error(`${table} insert failed`, error);
   }
 }
 
-function recordHitUnsafe(context: TrackContext, hit: Hit): void {
-  const write = env.DB.prepare(INSERT_SQL)
-    .bind(
-      hit.ts,
-      hit.kind,
-      hit.event_slug,
-      hit.link_id,
-      hit.visitor_id,
-      hit.country,
-      hit.region,
-      hit.city,
-      hit.timezone,
-      hit.colo,
-      hit.device,
-      hit.os,
-      hit.browser,
-      hit.referrer_host,
-      hit.referrer,
-      hit.utm_source,
-      hit.utm_medium,
-      hit.utm_campaign,
-      hit.lang,
-    )
-    .run()
-    .then(
-      () => undefined,
-      (error: unknown) => {
-        console.error("event_hits insert failed", error);
-      },
-    );
-
-  // cfContext is absent when prerendering; the write still runs, just unsupervised.
-  context.locals.cfContext?.waitUntil(write);
+export function recordHit(context: TrackContext, hit: Hit | null): void {
+  if (!hit) return;
+  writeRow(context, "event_hits", INSERT_SQL, [
+    hit.ts,
+    hit.kind,
+    hit.event_slug,
+    hit.link_id,
+    hit.visitor_id,
+    hit.country,
+    hit.region,
+    hit.city,
+    hit.timezone,
+    hit.colo,
+    hit.device,
+    hit.os,
+    hit.browser,
+    hit.referrer_host,
+    hit.referrer,
+    hit.utm_source,
+    hit.utm_medium,
+    hit.utm_campaign,
+    hit.lang,
+  ]);
 }
 
 /** Convenience wrapper: build and record in one call. */
 export function trackHit(context: TrackContext, options: BuildHitOptions): void {
   recordHit(context, buildHit(context, options));
+}
+
+const LINK_CLICK_SQL = `INSERT INTO link_clicks (
+  ts, code, visitor_id,
+  country, region, city, timezone, colo,
+  device, os, browser,
+  referrer_host, referrer, lang
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+/** Counts one visit to a live short link. Stores the same anonymous fields as an event click. */
+export function trackLinkClick(context: TrackContext, code: string): void {
+  const visit = buildVisit(context);
+  if (!visit) return;
+  const click: LinkClick = { ...visit, code };
+  writeRow(context, "link_clicks", LINK_CLICK_SQL, [
+    click.ts,
+    click.code,
+    click.visitor_id,
+    click.country,
+    click.region,
+    click.city,
+    click.timezone,
+    click.colo,
+    click.device,
+    click.os,
+    click.browser,
+    click.referrer_host,
+    click.referrer,
+    click.lang,
+  ]);
 }

@@ -1,0 +1,145 @@
+---
+import AdminShell from "../../../components/AdminShell.astro";
+import ShortLink from "../../../components/ShortLink.astro";
+import { LinksUnavailableError, PAGE_SIZE, listCreators, listLinks } from "../../../lib/links";
+import { loadClickTotals } from "../../../lib/link-stats";
+import { can } from "../../../lib/permissions";
+
+export const prerender = false;
+
+const role = Astro.locals.role;
+const search = (Astro.url.searchParams.get("q") ?? "").slice(0, 120);
+const creator = (Astro.url.searchParams.get("creator") ?? "").slice(0, 60);
+const requestedPage = Number(Astro.url.searchParams.get("page"));
+
+let list = { links: [] as Awaited<ReturnType<typeof listLinks>>["links"], total: 0, page: 1, pages: 1 };
+let setupHint: string | null = null;
+try {
+  list = await listLinks({
+    search,
+    creator,
+    page: Number.isFinite(requestedPage) ? requestedPage : 1,
+  });
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+
+const [clicks, creators] = await Promise.all([
+  loadClickTotals(list.links.map((link) => link.code)),
+  listCreators(),
+]);
+
+const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
+  timeZone: "Europe/Kyiv",
+  day: "2-digit",
+  month: "2-digit",
+  year: "2-digit",
+});
+
+function pageHref(page: number): string {
+  const params = new URLSearchParams();
+  if (search) params.set("q", search);
+  if (creator) params.set("creator", creator);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return `/admin/links${query ? `?${query}` : ""}`;
+}
+
+const filtered = search !== "" || creator !== "";
+const canEdit = can(role, "links.edit");
+const canDelete = can(role, "links.delete");
+const from = list.total === 0 ? 0 : (list.page - 1) * PAGE_SIZE + 1;
+const to = Math.min(list.total, list.page * PAGE_SIZE);
+---
+
+<AdminShell title="Посилання" current="links">
+  <header class="adm-head">
+    <h1>Посилання</h1>
+    <div class="adm-actions">
+      <a class="adm-chip" href="/admin/presets">Набори UTM</a>
+      <a class="adm-chip active" href="/admin/links/new">+ Нове посилання</a>
+    </div>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  <form class="adm-search" method="get" action="/admin/links">
+    <input type="search" name="q" value={search} placeholder="Пошук за назвою, адресою чи кодом" />
+    <select name="creator" aria-label="Автор">
+      <option value="">Усі автори</option>
+      {
+        creators.map((name) => (
+          <option value={name} selected={name === creator}>{name}</option>
+        ))
+      }
+    </select>
+    <button class="adm-chip" type="submit">Шукати</button>
+    {filtered && <a class="adm-chip" href="/admin/links">Скинути</a>}
+  </form>
+
+  {
+    list.links.length === 0 && !setupHint && (
+      <p class="adm-empty">
+        {filtered ? "Нічого не знайдено." : "Посилань ще немає — створи перше."}
+      </p>
+    )
+  }
+
+  {
+    list.links.length > 0 && (
+      <div class="adm-table-wrap">
+        <table class="adm-table">
+          <thead>
+            <tr>
+              <th>Назва</th>
+              <th>Коротке посилання</th>
+              <th>Куди веде</th>
+              <th>Автор</th>
+              <th>Створено</th>
+              <th class="num">Кліки</th>
+              <th class="num">7 днів</th>
+              {(canEdit || canDelete) && <th />}
+            </tr>
+          </thead>
+          <tbody>
+            {list.links.map((link) => {
+              const counts = clicks.get(link.code);
+              return (
+                <tr>
+                  <td class="title">
+                    <a href={`/admin/link/${encodeURIComponent(link.code)}`}>{link.title}</a>
+                  </td>
+                  <td><ShortLink code={link.code} /></td>
+                  <td class="dest" title={link.finalUrl}>{link.baseUrl}</td>
+                  <td>{link.createdBy}</td>
+                  <td>{dateFormatter.format(link.createdAt)}</td>
+                  <td class="num">{counts?.total ?? 0}</td>
+                  <td class="num">{counts?.week ?? 0}</td>
+                  {(canEdit || canDelete) && (
+                    <td class="row-actions">
+                      {canEdit && <a href={`/admin/link/${encodeURIComponent(link.code)}/edit`}>Редагувати</a>}
+                      {canDelete && <a href={`/admin/link/${encodeURIComponent(link.code)}/delete`}>Видалити</a>}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
+
+  {
+    list.total > 0 && (
+      <nav class="adm-pager" aria-label="Сторінки">
+        <span>{from}–{to} з {list.total}</span>
+        <span class="adm-actions">
+          <a class="adm-chip" href={pageHref(list.page - 1)} aria-disabled={list.page <= 1}>← Назад</a>
+          <a class="adm-chip" href={pageHref(list.page + 1)} aria-disabled={list.page >= list.pages}>Далі →</a>
+        </span>
+      </nav>
+    )
+  }
+</AdminShell>

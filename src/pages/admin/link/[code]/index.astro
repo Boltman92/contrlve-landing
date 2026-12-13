@@ -1,0 +1,172 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import ShortLink from "../../../../components/ShortLink.astro";
+import { LinksUnavailableError, loadLink, type LinkRecord } from "../../../../lib/links";
+import {
+  LINK_BREAKDOWNS,
+  loadLinkStats,
+  type LinkBreakdownKey,
+  type LinkStats,
+} from "../../../../lib/link-stats";
+import { RANGES, isRangeKey, rangeStart, type RangeKey } from "../../../../lib/stats";
+import { UTM_KEYS, utmParam } from "../../../../lib/link-form";
+import { can } from "../../../../lib/permissions";
+
+export const prerender = false;
+
+const code = (Astro.params.code ?? "").toLowerCase();
+const requested = Astro.url.searchParams.get("range");
+const range: RangeKey = isRangeKey(requested) ? requested : "30";
+
+let link: LinkRecord | null = null;
+let stats: LinkStats | null = null;
+let setupHint: string | null = null;
+try {
+  link = await loadLink(code);
+  if (link) stats = await loadLinkStats(code, rangeStart(range));
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!link && !setupHint) return new Response("Not Found", { status: 404 });
+
+const breakdownKeys = Object.keys(LINK_BREAKDOWNS) as LinkBreakdownKey[];
+const peakDay = Math.max(1, ...(stats?.timeline ?? []).map((point) => point.clicks));
+
+const dayFormatter = new Intl.DateTimeFormat("uk-UA", {
+  timeZone: "Europe/Kyiv",
+  day: "2-digit",
+  month: "2-digit",
+});
+const formatDay = (day: string) => dayFormatter.format(new Date(`${day}T12:00:00Z`));
+
+const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
+  timeZone: "Europe/Kyiv",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const utmEntries = link
+  ? UTM_KEYS.filter((key) => link!.utm[key] !== "").map((key) => [utmParam(key), link!.utm[key]])
+  : [];
+const extraEntries = link ? Object.entries(link.extra) : [];
+
+const base = `/admin/link/${encodeURIComponent(code)}`;
+const canEdit = can(Astro.locals.role, "links.edit");
+const canDelete = can(Astro.locals.role, "links.delete");
+---
+
+<AdminShell title={link ? link.title : "Посилання"} current="links">
+  <header class="adm-head">
+    <h1>{link?.title ?? "Посилання"}</h1>
+    <div class="adm-actions">
+      <a class="adm-chip" href="/admin/links">← До списку</a>
+      {canEdit && <a class="adm-chip" href={`${base}/edit`}>Редагувати</a>}
+      {canDelete && <a class="adm-chip danger" href={`${base}/delete`}>Видалити</a>}
+    </div>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  {
+    link && (
+      <section>
+        <dl class="adm-details">
+          <dt>Коротке посилання</dt>
+          <dd><ShortLink code={link.code} /></dd>
+          <dt>Куди веде</dt>
+          <dd class="adm-mono">{link.finalUrl}</dd>
+          <dt>Адреса без міток</dt>
+          <dd class="adm-mono">{link.baseUrl}</dd>
+          {utmEntries.map(([name, value]) => (<><dt>{name}</dt><dd>{value}</dd></>))}
+          {extraEntries.map(([name, value]) => (<><dt>{name}</dt><dd>{value}</dd></>))}
+          <dt>Створив</dt>
+          <dd>{link.createdBy}, {dateFormatter.format(link.createdAt)}</dd>
+        </dl>
+      </section>
+    )
+  }
+
+  {
+    stats && (
+      <>
+        <div class="adm-head">
+          <h2>Переходи</h2>
+          <nav class="adm-ranges">
+            {(Object.keys(RANGES) as RangeKey[]).map((key) => (
+              <a
+                href={`${base}?range=${key}`}
+                class:list={["adm-chip", { active: key === range }]}
+              >
+                {RANGES[key].label}
+              </a>
+            ))}
+          </nav>
+        </div>
+
+        <section class="adm-tiles">
+          <div class="adm-tile">
+            <span class="value">{stats.totals.clicks}</span>
+            <span class="label">кліків</span>
+          </div>
+          <div class="adm-tile">
+            <span class="value">{stats.totals.clickers}</span>
+            <span class="label">унікальних клікнули</span>
+          </div>
+        </section>
+
+        <section>
+          <h2>По днях</h2>
+          {stats.timeline.length === 0 && <p class="adm-empty">Поки що немає кліків.</p>}
+          {stats.timeline.length > 0 && (
+            <div class="adm-timeline">
+              {stats.timeline.map((point) => (
+                <div class="adm-day">
+                  <div class="adm-day-bar" title={`${point.clicks} кліків`}>
+                    <span
+                      class="adm-day-seg"
+                      style={`height:${Math.max(2, Math.round((point.clicks / peakDay) * 90))}px`}
+                    />
+                  </div>
+                  <span class="adm-day-label">{formatDay(point.day)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <p class="adm-sub">Дні рахуються за UTC. Боти й перегляд посилання в месенджерах не враховуються.</p>
+        </section>
+
+        <section>
+          <h2>Звідки кліки</h2>
+          <div class="adm-grid">
+            {breakdownKeys.map((key) => {
+              const rows = stats.breakdowns[key];
+              const max = Math.max(1, ...rows.map((row) => row.clicks));
+              return (
+                <div>
+                  <h3>{LINK_BREAKDOWNS[key]}</h3>
+                  {rows.length === 0 && <p class="adm-empty">—</p>}
+                  {rows.map((row) => (
+                    <div class="adm-bar-row">
+                      <span class="adm-bar-label">{row.key}</span>
+                      <span class="adm-bar-track">
+                        <span
+                          class="adm-bar-fill"
+                          style={`width:${Math.max(2, Math.round((row.clicks / max) * 100))}%`}
+                        />
+                      </span>
+                      <span class="adm-bar-value">{row.clicks}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </>
+    )
+  }
+</AdminShell>

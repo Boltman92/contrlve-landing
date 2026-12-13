@@ -1,14 +1,19 @@
 import { env } from "cloudflare:workers";
 import type { APIContext } from "astro";
+import { isRole, type Role } from "./permissions";
 
 /** Both the `Astro` page global and an endpoint's APIContext satisfy this. */
 type SessionContext = Pick<APIContext, "cookies">;
 
 /**
- * Session for /admin. Deliberately minimal: one shared password held as a
- * Cloudflare secret, exchanged for a signed, expiring, HttpOnly cookie.
- * There are no user accounts to manage and nothing sensitive behind it beyond
- * anonymous click counts.
+ * Session for /admin. Deliberately minimal: two shared passwords held as
+ * Cloudflare secrets (ADMIN_PASSWORD, MANAGER_PASSWORD), exchanged for a signed,
+ * expiring, HttpOnly cookie that records which of the two was used. There are
+ * no user accounts to manage and nothing sensitive behind it beyond anonymous
+ * click counts.
+ *
+ * Cookie payload is `<expires>:<role>`. Cookies issued before roles existed
+ * carry only `<expires>`, fail the role check and are treated as signed out.
  */
 
 export const ADMIN_COOKIE = "clv_admin";
@@ -51,15 +56,27 @@ async function hmac(payload: string): Promise<string> {
   return base64url(await crypto.subtle.sign("HMAC", key, encoder.encode(payload)));
 }
 
-export function isPasswordCorrect(candidate: string): boolean {
-  const expected = env.ADMIN_PASSWORD;
-  if (!expected) return false;
-  return timingSafeEqual(candidate, expected);
+/**
+ * The role a password unlocks, or null. Both secrets are always compared, so
+ * the time taken does not reveal which one (or neither) matched. The admin
+ * password wins if the two secrets were ever set to the same value.
+ */
+export function roleForPassword(candidate: string): Role | null {
+  const admin = env.ADMIN_PASSWORD ? timingSafeEqual(candidate, env.ADMIN_PASSWORD) : false;
+  const manager = env.MANAGER_PASSWORD
+    ? timingSafeEqual(candidate, env.MANAGER_PASSWORD)
+    : false;
+  if (admin) return "admin";
+  if (manager) return "manager";
+  return null;
 }
 
-export async function createSession(context: SessionContext): Promise<void> {
+export async function createSession(
+  context: SessionContext,
+  role: Role,
+): Promise<void> {
   const expires = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
-  const payload = String(expires);
+  const payload = `${expires}:${role}`;
   const token = `${payload}.${await hmac(payload)}`;
 
   context.cookies.set(ADMIN_COOKIE, token, {
@@ -75,23 +92,26 @@ export function destroySession(context: SessionContext): void {
   context.cookies.delete(ADMIN_COOKIE, { path: "/" });
 }
 
-export async function hasValidSession(context: SessionContext): Promise<boolean> {
+/** The signed-in role, or null when there is no valid session. */
+export async function getSessionRole(context: SessionContext): Promise<Role | null> {
   const token = context.cookies.get(ADMIN_COOKIE)?.value;
-  if (!token) return false;
+  if (!token) return null;
 
   const separator = token.lastIndexOf(".");
-  if (separator <= 0) return false;
+  if (separator <= 0) return null;
 
   const payload = token.slice(0, separator);
   const signature = token.slice(separator + 1);
 
-  const expires = Number(payload);
-  if (!Number.isFinite(expires) || expires * 1000 < Date.now()) return false;
+  const [expiresText, role, ...extra] = payload.split(":");
+  if (extra.length > 0 || !isRole(role)) return null;
+  const expires = Number(expiresText);
+  if (!Number.isFinite(expires) || expires * 1000 < Date.now()) return null;
 
   try {
-    return timingSafeEqual(signature, await hmac(payload));
+    return timingSafeEqual(signature, await hmac(payload)) ? role : null;
   } catch {
     // Secret missing or unusable — fail closed.
-    return false;
+    return null;
   }
 }

@@ -1,0 +1,116 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import Button from "../../../../components/Button.astro";
+import ShortLink from "../../../../components/ShortLink.astro";
+import { SITE_URL } from "../../../../consts";
+import { LinksUnavailableError, loadLink, type LinkRecord } from "../../../../lib/links";
+
+export const prerender = false;
+
+const code = (Astro.params.code ?? "").toLowerCase();
+
+let link: LinkRecord | null = null;
+let setupHint: string | null = null;
+try {
+  link = await loadLink(code);
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!link && !setupHint) return new Response("Not Found", { status: 404 });
+
+const shortUrl = `${SITE_URL}/${code}`;
+---
+
+<AdminShell title="Посилання створено" current="links">
+  <header class="adm-head">
+    <h1>Посилання створено</h1>
+    <a class="adm-chip" href="/admin/links">До списку</a>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  {
+    link && (
+      <>
+        <section>
+          <h2>{link.title}</h2>
+          <p style="margin:8px 0 0;font-size:1.2rem"><ShortLink code={link.code} /></p>
+          <p class="adm-sub">Веде на: <span class="adm-mono">{link.finalUrl}</span></p>
+        </section>
+
+        <section class="adm-qr" data-qr data-url={shortUrl} data-name={link.code}>
+          <div class="adm-qr-image" data-qr-image aria-label="QR-код"></div>
+          <div class="adm-actions" style="flex-direction:column;align-items:flex-start">
+            <button type="button" class="adm-chip" data-qr-svg>Завантажити SVG</button>
+            <button type="button" class="adm-chip" data-qr-png>Завантажити PNG</button>
+            <noscript><span class="adm-note">QR-код потребує JavaScript.</span></noscript>
+          </div>
+        </section>
+
+        <div class="adm-actions">
+          <Button href="/admin/links/new">Створити ще</Button>
+          <a class="adm-chip" href={`/admin/link/${link.code}`}>Статистика посилання</a>
+        </div>
+      </>
+    )
+  }
+</AdminShell>
+
+<script>
+  // The QR code is drawn in the browser. This is the only page that ships the
+  // library, and nothing about the link leaves the page to make it.
+  import qrcode from "qrcode-generator";
+
+  const box = document.querySelector<HTMLElement>("[data-qr]");
+  const image = box?.querySelector<HTMLElement>("[data-qr-image]");
+
+  if (box && image) {
+    const url = box.dataset.url ?? "";
+    const name = box.dataset.name ?? "qr";
+
+    const qr = qrcode(0, "M");
+    qr.addData(url);
+    qr.make();
+
+    // A quiet zone of 4 modules is what scanners expect around the code.
+    const MARGIN = 4;
+    const svg = qr.createSvgTag({ cellSize: 8, margin: MARGIN, scalable: true });
+    image.innerHTML = svg;
+
+    const download = (blob: Blob, filename: string) => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+
+    box.querySelector("[data-qr-svg]")?.addEventListener("click", () => {
+      // createSvgTag(scalable) has no fixed width, so give the file one.
+      const sized = svg.replace("<svg", '<svg width="1024" height="1024"');
+      download(new Blob([sized], { type: "image/svg+xml" }), `${name}.svg`);
+    });
+
+    box.querySelector("[data-qr-png]")?.addEventListener("click", () => {
+      const cell = 16;
+      const count = qr.getModuleCount();
+      const size = (count + MARGIN * 2) * cell;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = size;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, size, size);
+      context.fillStyle = "#000";
+      for (let row = 0; row < count; row++) {
+        for (let col = 0; col < count; col++) {
+          if (qr.isDark(row, col)) {
+            context.fillRect((col + MARGIN) * cell, (row + MARGIN) * cell, cell, cell);
+          }
+        }
+      }
+      canvas.toBlob((blob) => blob && download(blob, `${name}.png`), "image/png");
+    });
+  }
+</script>

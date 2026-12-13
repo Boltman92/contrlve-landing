@@ -1,0 +1,76 @@
+---
+import AdminShell from "../../../components/AdminShell.astro";
+import LinkForm from "../../../components/LinkForm.astro";
+import {
+  LinksUnavailableError,
+  createLink,
+  loadPresets,
+  type PresetRecord,
+} from "../../../lib/links";
+import { can } from "../../../lib/permissions";
+import {
+  parseLinkForm,
+  type LinkFormErrors,
+  type LinkFormValues,
+} from "../../../lib/link-form";
+
+export const prerender = false;
+
+// The middleware already refuses this; the check is repeated where the data changes.
+if (!can(Astro.locals.role, "links.create")) {
+  return new Response("Forbidden", { status: 403 });
+}
+
+let values: LinkFormValues = {
+  title: "",
+  createdBy: "",
+  url: "",
+  utm: { source: "", medium: "", campaign: "", term: "", content: "" },
+  extra: [],
+  code: "",
+};
+let errors: LinkFormErrors = {};
+let setupHint: string | null = null;
+
+let presets: PresetRecord[] = [];
+try {
+  presets = await loadPresets();
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+
+// A cross-site POST is already refused twice over before this runs: Astro's
+// checkOrigin rejects a form submission from another origin, and the SameSite=Lax
+// session cookie is not sent with one in the first place.
+if (Astro.request.method === "POST") {
+  const parsed = parseLinkForm(await Astro.request.formData(), { editing: false });
+  values = parsed.values;
+  errors = parsed.ok ? {} : parsed.errors;
+
+  if (parsed.ok) {
+    try {
+      const result = await createLink(parsed.input);
+      if (result.ok) {
+        // Post/redirect/get: a refresh must not create a second link.
+        return Astro.redirect(`/admin/link/${result.code}/created`, 303);
+      }
+      errors = { code: "Цей код уже зайнятий (можливо, видаленим посиланням). Обери інший." };
+    } catch (error) {
+      if (error instanceof LinksUnavailableError) setupHint = error.hint;
+      else throw error;
+    }
+  }
+}
+---
+
+<AdminShell title="Нове посилання" current="links">
+  <header class="adm-head">
+    <h1>Нове посилання</h1>
+    <a class="adm-chip" href="/admin/links">← До списку</a>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  <LinkForm values={values} errors={errors} presets={presets} submitLabel="Створити посилання" />
+</AdminShell>

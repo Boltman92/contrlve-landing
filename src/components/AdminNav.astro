@@ -1,15 +1,23 @@
 ---
+import { can, type Action } from "../lib/permissions";
+
 interface Props {
   /** Page the nav is rendered on, so its own tab reads as the current one. */
-  current: "stats" | "events";
+  current: "stats" | "events" | "links";
 }
 
 const { current } = Astro.props;
+// Set by the middleware on every /admin request.
+const role = Astro.locals.role;
 
-const tabs = [
-  { key: "stats", href: "/admin/stats", label: "Статистика" },
-  { key: "events", href: "/admin/events", label: "Події" },
-] as const;
+const allTabs: { key: Props["current"]; href: string; label: string; action: Action }[] = [
+  { key: "links", href: "/admin/links", label: "Посилання", action: "links.view" },
+  { key: "stats", href: "/admin/stats", label: "Статистика", action: "stats.view" },
+  { key: "events", href: "/admin/events", label: "Події", action: "events.manage" },
+];
+
+// Hides only what the role cannot open; the middleware is what refuses it.
+const tabs = allTabs.filter((tab) => can(role, tab.action));
 ---
 
 <nav class="admin-nav">

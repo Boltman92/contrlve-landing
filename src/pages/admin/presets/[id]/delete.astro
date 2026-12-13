@@ -1,0 +1,50 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import { LinksUnavailableError, deletePreset, loadPreset, type PresetRecord } from "../../../../lib/links";
+import { can } from "../../../../lib/permissions";
+
+export const prerender = false;
+
+// The middleware already refuses managers; the check is repeated where the data changes.
+if (!can(Astro.locals.role, "presets.delete")) {
+  return new Response("Forbidden", { status: 403 });
+}
+
+const id = Number(Astro.params.id);
+if (!Number.isInteger(id)) return new Response("Not Found", { status: 404 });
+
+let preset: PresetRecord | null = null;
+let setupHint: string | null = null;
+try {
+  preset = await loadPreset(id);
+  if (preset && Astro.request.method === "POST") {
+    await deletePreset(preset.id);
+    return Astro.redirect("/admin/presets", 303);
+  }
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!preset && !setupHint) return new Response("Not Found", { status: 404 });
+---
+
+<AdminShell title="Видалити набір" current="links">
+  <header class="adm-head">
+    <h1>Видалити набір?</h1>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  {
+    preset && (
+      <section>
+        <h2>{preset.name}</h2>
+        <p class="adm-sub">Створені за цим набором посилання не зміняться.</p>
+        <form method="post" class="adm-actions" style="margin-top:16px">
+          <button class="adm-chip active" type="submit">Так, видалити</button>
+          <a class="adm-chip" href="/admin/presets">Скасувати</a>
+        </form>
+      </section>
+    )
+  }
+</AdminShell>

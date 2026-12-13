@@ -1,0 +1,163 @@
+---
+import Button from "./Button.astro";
+import UtmFields from "./UtmFields.astro";
+import ShortLink from "./ShortLink.astro";
+import {
+  previewFinalUrl,
+  type LinkFormErrors,
+  type LinkFormValues,
+} from "../lib/link-form";
+import type { PresetRecord } from "../lib/links";
+
+interface Props {
+  values: LinkFormValues;
+  errors: LinkFormErrors;
+  presets: PresetRecord[];
+  /** Set while editing: the code is shown but cannot be changed. */
+  editingCode?: string;
+  submitLabel: string;
+}
+
+const { values, errors, presets, editingCode, submitLabel } = Astro.props;
+
+// Plain data for the preset picker; read by the script below.
+const presetData = presets.map((preset) => ({
+  id: preset.id,
+  utm: preset.utm,
+  extra: preset.extra,
+}));
+
+const preview = previewFinalUrl(values.url, values.utm, values.extra);
+---
+
+<form method="post" class="adm-form" data-link-form data-presets={JSON.stringify(presetData)}>
+  <label class="adm-field wide">
+    <span class="adm-label">Назва</span>
+    <input type="text" name="title" value={values.title} maxlength="120" required placeholder="Афіша Львів, сторіс" />
+    <span class="error">{errors.title}</span>
+  </label>
+
+  {
+    editingCode ? (
+      <div class="adm-field">
+        <span class="adm-label">Код (не змінюється)</span>
+        <p class="adm-readonly">
+          <ShortLink code={editingCode} />
+        </p>
+      </div>
+    ) : (
+      <label class="adm-field">
+        <span class="adm-label">
+          Власний код <span class="optional">необов'язково, інакше випадковий</span>
+        </span>
+        <input
+          type="text"
+          name="code"
+          value={values.code}
+          maxlength="40"
+          placeholder="lviv-2011"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+        <span class="adm-note">3–40 символів: a–z, 0–9 і дефіс.</span>
+        <span class="error">{errors.code}</span>
+      </label>
+    )
+  }
+
+  {
+    !editingCode && (
+      <label class="adm-field">
+        <span class="adm-label">Хто створює</span>
+        <input type="text" name="created_by" value={values.createdBy} maxlength="60" required placeholder="Ім'я" data-created-by />
+        <span class="error">{errors.createdBy}</span>
+      </label>
+    )
+  }
+
+  <label class="adm-field wide">
+    <span class="adm-label">Куди веде посилання</span>
+    <input type="url" name="url" value={values.url} placeholder="https://" required />
+    <span class="error">{errors.url}</span>
+  </label>
+
+  {
+    presets.length > 0 && (
+      <label class="adm-field wide">
+        <span class="adm-label">Набір UTM <span class="optional">підставить значення в поля нижче</span></span>
+        <select data-preset-picker>
+          <option value="">— без набору —</option>
+          {presets.map((preset) => <option value={String(preset.id)}>{preset.name}</option>)}
+        </select>
+      </label>
+    )
+  }
+
+  <UtmFields utm={values.utm} extra={values.extra} error={errors.extra} />
+
+  <div class="adm-field wide">
+    <span class="adm-label">Кінцева адреса, куди потрапить відвідувач</span>
+    <p class="adm-preview" data-preview>{preview ?? "— вкажи адресу вище —"}</p>
+  </div>
+
+  <div class="adm-form-actions wide">
+    <Button>{submitLabel}</Button>
+    <slot name="actions" />
+  </div>
+</form>
+
+<script>
+  // Instant feedback only: the Worker rebuilds the final URL and repeats every
+  // check on submit, and the form works without this script.
+  import { UTM_KEYS, previewFinalUrl, utmParam, type UtmValues } from "../lib/link-form";
+
+  const form = document.querySelector<HTMLFormElement>("[data-link-form]");
+  const preview = form?.querySelector<HTMLElement>("[data-preview]");
+  const picker = form?.querySelector<HTMLSelectElement>("[data-preset-picker]");
+  const extraList = form?.querySelector<HTMLElement>("[data-extra-rows]");
+  const createdBy = form?.querySelector<HTMLInputElement>("[data-created-by]");
+
+  const field = (name: string) =>
+    form?.querySelector<HTMLInputElement>(`input[name="${name}"]`) ?? null;
+
+  function update() {
+    if (!form || !preview) return;
+    const utm = Object.fromEntries(
+      UTM_KEYS.map((key) => [key, field(utmParam(key))?.value ?? ""]),
+    ) as UtmValues;
+    const rows = [...form.querySelectorAll<HTMLElement>("[data-extra-row]")].map((row) => {
+      const [key, value] = row.querySelectorAll<HTMLInputElement>("input");
+      return { key: key.value, value: value.value };
+    });
+    preview.textContent =
+      previewFinalUrl(field("url")?.value ?? "", utm, rows) ?? "— вкажи адресу вище —";
+  }
+
+  form?.addEventListener("input", update);
+
+  type PresetData = { id: number; utm: UtmValues; extra: Record<string, string> };
+  const presets: PresetData[] = JSON.parse(form?.dataset.presets ?? "[]");
+
+  // Choosing a preset copies its values in once; the link keeps no reference to it.
+  picker?.addEventListener("change", () => {
+    const preset = presets.find((p) => String(p.id) === picker.value);
+    if (!preset) return;
+    for (const key of UTM_KEYS) {
+      const input = field(utmParam(key));
+      if (input) input.value = preset.utm[key];
+    }
+    extraList?.dispatchEvent(new CustomEvent("clv:set-extra", { detail: preset.extra }));
+    picker.value = "";
+    update();
+  });
+
+  // Remember who is making links on this device.
+  const NAME_KEY = "clv_link_creator";
+  if (createdBy) {
+    if (!createdBy.value) createdBy.value = localStorage.getItem(NAME_KEY) ?? "";
+    form?.addEventListener("submit", () => {
+      if (createdBy.value.trim()) localStorage.setItem(NAME_KEY, createdBy.value.trim());
+    });
+  }
+</script>

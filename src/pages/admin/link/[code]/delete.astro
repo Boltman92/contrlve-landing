@@ -1,0 +1,55 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import ShortLink from "../../../../components/ShortLink.astro";
+import { LinksUnavailableError, deleteLink, loadLink, type LinkRecord } from "../../../../lib/links";
+import { can } from "../../../../lib/permissions";
+
+export const prerender = false;
+
+// The middleware already refuses managers; the check is repeated where the data changes.
+if (!can(Astro.locals.role, "links.delete")) {
+  return new Response("Forbidden", { status: 403 });
+}
+
+const code = (Astro.params.code ?? "").toLowerCase();
+
+let link: LinkRecord | null = null;
+let setupHint: string | null = null;
+try {
+  link = await loadLink(code);
+  if (link && Astro.request.method === "POST") {
+    await deleteLink(link.code);
+    return Astro.redirect("/admin/links", 303);
+  }
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!link && !setupHint) return new Response("Not Found", { status: 404 });
+---
+
+<AdminShell title="Видалити посилання" current="links">
+  <header class="adm-head">
+    <h1>Видалити посилання?</h1>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  {
+    link && (
+      <section>
+        <h2>{link.title}</h2>
+        <p style="margin:8px 0"><ShortLink code={link.code} /></p>
+        <p class="adm-sub">
+          Після видалення це посилання перестане вести на {link.baseUrl} і
+          перенаправлятиме на головну сторінку. Історія кліків збережеться, а код
+          не буде використаний повторно. Скасувати з інтерфейсу не можна.
+        </p>
+        <form method="post" class="adm-actions" style="margin-top:16px">
+          <button class="adm-chip active" type="submit">Так, видалити</button>
+          <a class="adm-chip" href={`/admin/link/${encodeURIComponent(link.code)}`}>Скасувати</a>
+        </form>
+      </section>
+    )
+  }
+</AdminShell>

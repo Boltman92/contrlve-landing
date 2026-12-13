@@ -5,6 +5,7 @@ interface __BaseEnv_Env {
 	POSTERS: KVNamespace;
 	DB: D1Database;
 	ADMIN_PASSWORD: string;
+	MANAGER_PASSWORD: string;
 	ADMIN_SESSION_SECRET: string;
 }
 declare namespace Cloudflare {
@@ -15,7 +16,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "ADMIN_PASSWORD" | "ADMIN_SESSION_SECRET">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "ADMIN_PASSWORD" | "MANAGER_PASSWORD" | "ADMIN_SESSION_SECRET">> {}
 }
 
 // Begin runtime types

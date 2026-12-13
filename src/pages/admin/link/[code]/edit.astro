@@ -1,0 +1,99 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import LinkForm from "../../../../components/LinkForm.astro";
+import {
+  LinksUnavailableError,
+  loadLink,
+  loadPresets,
+  updateLink,
+  type LinkRecord,
+  type PresetRecord,
+} from "../../../../lib/links";
+import { can } from "../../../../lib/permissions";
+import {
+  parseLinkForm,
+  type LinkFormErrors,
+  type LinkFormValues,
+} from "../../../../lib/link-form";
+
+export const prerender = false;
+
+// The middleware already refuses managers; the check is repeated where the data changes.
+if (!can(Astro.locals.role, "links.edit")) {
+  return new Response("Forbidden", { status: 403 });
+}
+
+const code = (Astro.params.code ?? "").toLowerCase();
+
+let link: LinkRecord | null = null;
+let presets: PresetRecord[] = [];
+let setupHint: string | null = null;
+try {
+  link = await loadLink(code);
+  presets = await loadPresets();
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!link && !setupHint) return new Response("Not Found", { status: 404 });
+
+let values: LinkFormValues = link
+  ? {
+      title: link.title,
+      createdBy: link.createdBy,
+      url: link.baseUrl,
+      utm: link.utm,
+      extra: Object.entries(link.extra).map(([key, value]) => ({ key, value })),
+      code: link.code,
+    }
+  : {
+      title: "",
+      createdBy: "",
+      url: "",
+      utm: { source: "", medium: "", campaign: "", term: "", content: "" },
+      extra: [],
+      code: "",
+    };
+let errors: LinkFormErrors = {};
+
+if (link && Astro.request.method === "POST") {
+  const parsed = parseLinkForm(await Astro.request.formData(), { editing: true });
+  values = parsed.values;
+  errors = parsed.ok ? {} : parsed.errors;
+
+  if (parsed.ok) {
+    // The code and the creator are never taken from the form.
+    const updated = await updateLink(link.code, parsed.input);
+    if (!updated) return new Response("Not Found", { status: 404 });
+    return Astro.redirect(`/admin/link/${encodeURIComponent(link.code)}`, 303);
+  }
+}
+---
+
+<AdminShell title="Редагування посилання" current="links">
+  <header class="adm-head">
+    <h1>Редагування</h1>
+    <a class="adm-chip" href={`/admin/link/${encodeURIComponent(code)}`}>Скасувати</a>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  {
+    link && (
+      <>
+        <p class="adm-sub">
+          Код ({link.code}) не змінюється, тож уже поширені й надруковані посилання
+          продовжують працювати, але ведуть на нову адресу. Статистика лишається
+          спільною для всіх версій адреси.
+        </p>
+        <LinkForm
+          values={values}
+          errors={errors}
+          presets={presets}
+          editingCode={link.code}
+          submitLabel="Зберегти"
+        />
+      </>
+    )
+  }
+</AdminShell>

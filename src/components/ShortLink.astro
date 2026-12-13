@@ -1,0 +1,32 @@
+---
+import { SITE_URL } from "../consts";
+
+interface Props {
+  code: string;
+}
+
+const { code } = Astro.props;
+const href = `${SITE_URL}/${code}`;
+// Shown without the scheme, the way it is said out loud and printed.
+const label = href.replace(/^https?:\/\//, "");
+---
+
+<span class="adm-short">
+  <a class="adm-mono" href={href} target="_blank" rel="noopener">{label}</a>
+  <button type="button" class="adm-copy" data-copy={href}>Копіювати</button>
+</span>
+
+<script>
+  document.addEventListener("click", async (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
+    if (!button) return;
+    const original = button.textContent;
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy ?? "");
+      button.textContent = "Скопійовано";
+    } catch {
+      button.textContent = "Не вдалося";
+    }
+    setTimeout(() => (button.textContent = original), 1500);
+  });
+</script>

@@ -1,39 +1,50 @@
 ---
 import Layout from "../../layouts/Layout.astro";
 import Button from "../../components/Button.astro";
-import { createSession, hasValidSession, isPasswordCorrect } from "../../lib/auth";
+import { createSession, getSessionRole, roleForPassword } from "../../lib/auth";
+import { can, requiredAction, type Role } from "../../lib/permissions";
 
 export const prerender = false;
 
-// Only ever redirect back into this site.
+// Only ever redirect back into this site, and only to somewhere the role that
+// just signed in may open; otherwise land on that role's own start page.
 const requested = Astro.url.searchParams.get("next") ?? "";
-const next =
-  requested.startsWith("/") && !requested.startsWith("//")
-    ? requested
-    : "/admin/stats";
+const safeRequested =
+  requested.startsWith("/") && !requested.startsWith("//") ? requested : null;
+
+function destination(role: Role): string {
+  if (safeRequested) {
+    const pathname = safeRequested.split(/[?#]/)[0];
+    const action = requiredAction(pathname, "GET");
+    if (action === null || can(role, action)) return safeRequested;
+  }
+  return role === "admin" ? "/admin/stats" : "/admin/links";
+}
 
 let error: string | null = null;
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  if (isPasswordCorrect(String(form.get("password") ?? ""))) {
-    await createSession(Astro);
-    return Astro.redirect(next, 302);
+  const role = roleForPassword(String(form.get("password") ?? ""));
+  if (role) {
+    await createSession(Astro, role);
+    return Astro.redirect(destination(role), 302);
   }
   // Small delay so the endpoint is not a fast password oracle.
   await new Promise((resolve) => setTimeout(resolve, 600));
   error = "Невірний пароль";
-} else if (await hasValidSession(Astro)) {
-  return Astro.redirect(next, 302);
+} else {
+  const role = await getSessionRole(Astro);
+  if (role) return Astro.redirect(destination(role), 302);
 }
 
 Astro.response.headers.set("Cache-Control", "no-store");
 ---
 
-<Layout title="Вхід — статистика" noindex>
+<Layout title="Вхід" noindex>
   <main class="wrap">
     <form class="card" method="post">
-      <h1>Статистика</h1>
+      <h1>Адмінка</h1>
       <input
         type="password"
         name="password"

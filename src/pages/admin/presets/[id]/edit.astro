@@ -1,0 +1,63 @@
+---
+import AdminShell from "../../../../components/AdminShell.astro";
+import PresetForm from "../../../../components/PresetForm.astro";
+import { parsePresetForm, type PresetFormErrors, type PresetFormValues } from "../../../../lib/link-form";
+import { LinksUnavailableError, loadPreset, updatePreset, type PresetRecord } from "../../../../lib/links";
+import { can } from "../../../../lib/permissions";
+
+export const prerender = false;
+
+// The middleware already refuses managers; the check is repeated where the data changes.
+if (!can(Astro.locals.role, "presets.edit")) {
+  return new Response("Forbidden", { status: 403 });
+}
+
+const id = Number(Astro.params.id);
+if (!Number.isInteger(id)) return new Response("Not Found", { status: 404 });
+
+let preset: PresetRecord | null = null;
+let setupHint: string | null = null;
+try {
+  preset = await loadPreset(id);
+} catch (error) {
+  if (error instanceof LinksUnavailableError) setupHint = error.hint;
+  else throw error;
+}
+if (!preset && !setupHint) return new Response("Not Found", { status: 404 });
+
+let values: PresetFormValues = preset
+  ? {
+      name: preset.name,
+      utm: preset.utm,
+      extra: Object.entries(preset.extra).map(([key, value]) => ({ key, value })),
+    }
+  : { name: "", utm: { source: "", medium: "", campaign: "", term: "", content: "" }, extra: [] };
+let errors: PresetFormErrors = {};
+
+if (preset && Astro.request.method === "POST") {
+  const parsed = parsePresetForm(await Astro.request.formData());
+  values = parsed.values;
+  errors = parsed.ok ? {} : parsed.errors;
+
+  if (parsed.ok) {
+    const result = await updatePreset(preset.id, parsed.input);
+    if (result.ok) return Astro.redirect("/admin/presets", 303);
+    errors = { name: "Набір з такою назвою вже є." };
+  }
+}
+---
+
+<AdminShell title="Редагування набору" current="links">
+  <header class="adm-head">
+    <h1>Редагування набору</h1>
+    <a class="adm-chip" href="/admin/presets">Скасувати</a>
+  </header>
+
+  {setupHint && <p class="adm-hint">{setupHint}</p>}
+
+  <p class="adm-sub" style="margin:0">
+    Зміни торкнуться лише нових посилань: уже створені залишаються як були.
+  </p>
+
+  {preset && <PresetForm values={values} errors={errors} submitLabel="Зберегти" />}
+</AdminShell>

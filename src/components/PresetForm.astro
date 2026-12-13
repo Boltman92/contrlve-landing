@@ -1,0 +1,28 @@
+---
+import Button from "./Button.astro";
+import UtmFields from "./UtmFields.astro";
+import type { PresetFormErrors, PresetFormValues } from "../lib/link-form";
+
+interface Props {
+  values: PresetFormValues;
+  errors: PresetFormErrors;
+  submitLabel: string;
+}
+
+const { values, errors, submitLabel } = Astro.props;
+---
+
+<form method="post" class="adm-form">
+  <label class="adm-field wide">
+    <span class="adm-label">Назва набору</span>
+    <input type="text" name="name" value={values.name} maxlength="60" required placeholder="Instagram story" />
+    <span class="error">{errors.name}</span>
+  </label>
+
+  <UtmFields utm={values.utm} extra={values.extra} error={errors.extra} />
+
+  <div class="adm-form-actions wide">
+    <Button>{submitLabel}</Button>
+    <slot name="actions" />
+  </div>
+</form>

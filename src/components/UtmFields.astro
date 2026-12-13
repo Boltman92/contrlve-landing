@@ -1,0 +1,111 @@
+---
+import { UTM_KEYS, utmParam, type ExtraRow, type UtmValues } from "../lib/link-form";
+
+interface Props {
+  utm: UtmValues;
+  extra: ExtraRow[];
+  /** Error for the extra-parameters list. */
+  error?: string;
+}
+
+const { utm, extra, error } = Astro.props;
+
+const placeholders: Record<(typeof UTM_KEYS)[number], string> = {
+  source: "instagram",
+  medium: "story",
+  campaign: "lviv-2026",
+  term: "",
+  content: "",
+};
+
+// Two empty rows are always on offer; blank ones are ignored on save.
+const rows = [...extra, { key: "", value: "" }, { key: "", value: "" }];
+---
+
+{
+  UTM_KEYS.map((key) => (
+    <label class="adm-field">
+      <span class="adm-label">
+        {utmParam(key)} <span class="optional">необов'язково</span>
+      </span>
+      <input
+        type="text"
+        name={utmParam(key)}
+        value={utm[key]}
+        placeholder={placeholders[key]}
+        maxlength="120"
+        autocomplete="off"
+      />
+    </label>
+  ))
+}
+
+<fieldset class="adm-field wide" data-extra>
+  <legend class="adm-label">Додаткові параметри</legend>
+  <div class="adm-extra" data-extra-rows>
+    {
+      rows.map((row) => (
+        <div class="adm-extra-row" data-extra-row>
+          <input type="text" name="extra_key" value={row.key} placeholder="ref" maxlength="60" autocomplete="off" aria-label="Назва параметра" />
+          <input type="text" name="extra_value" value={row.value} placeholder="partner-7" maxlength="500" autocomplete="off" aria-label="Значення" />
+          <button type="button" class="adm-chip" data-extra-remove aria-label="Прибрати рядок">×</button>
+        </div>
+      ))
+    }
+  </div>
+  <div>
+    <button type="button" class="adm-chip" data-extra-add>+ Додати параметр</button>
+  </div>
+  <span class="error">{error}</span>
+</fieldset>
+
+<script>
+  const group = document.querySelector<HTMLElement>("[data-extra]");
+  const list = group?.querySelector<HTMLElement>("[data-extra-rows]");
+
+  function addRow(key = "", value = "") {
+    const template = list?.querySelector<HTMLElement>("[data-extra-row]");
+    if (!list || !template) return;
+    const row = template.cloneNode(true) as HTMLElement;
+    const [keyInput, valueInput] = row.querySelectorAll<HTMLInputElement>("input");
+    keyInput.value = key;
+    valueInput.value = value;
+    list.append(row);
+    // Lets the live preview pick the new row up.
+    list.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  group?.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-extra-add]")) addRow();
+    const remove = target.closest<HTMLElement>("[data-extra-remove]");
+    if (remove && list) {
+      const rows = list.querySelectorAll("[data-extra-row]");
+      const row = remove.closest<HTMLElement>("[data-extra-row]");
+      // The last row stays as a blank to type into.
+      if (rows.length > 1) row?.remove();
+      else row?.querySelectorAll("input").forEach((input) => (input.value = ""));
+      list.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+
+  // Used by the preset picker: replaces every row with the preset's.
+  list?.addEventListener("clv:set-extra", (event) => {
+    const entries = (event as CustomEvent<Record<string, string>>).detail;
+    const rows = list.querySelectorAll("[data-extra-row]");
+    rows.forEach((row, index) => {
+      if (index > 0) row.remove();
+    });
+    const first = list.querySelector<HTMLElement>("[data-extra-row]");
+    first?.querySelectorAll("input").forEach((input) => (input.value = ""));
+    const pairs = Object.entries(entries);
+    pairs.forEach(([key, value], index) => {
+      if (index === 0 && first) {
+        const [keyInput, valueInput] = first.querySelectorAll<HTMLInputElement>("input");
+        keyInput.value = key;
+        valueInput.value = value;
+      } else addRow(key, value);
+    });
+    list.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+</script>

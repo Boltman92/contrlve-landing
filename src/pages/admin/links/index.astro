@@ -110,7 +110,10 @@ const to = Math.min(list.total, list.page * PAGE_SIZE);
                   <td class="title">
                     <a href={`/admin/link/${encodeURIComponent(link.code)}`}>{link.title}</a>
                   </td>
-                  <td><ShortLink code={link.code} /></td>
+                  <td>
+                    <ShortLink code={link.code} />
+                    <a class="adm-copy" href={`/admin/link/${encodeURIComponent(link.code)}/created`}>QR</a>
+                  </td>
                   <td class="dest" title={link.finalUrl}>{link.baseUrl}</td>
                   <td>{link.createdBy}</td>
                   <td>{dateFormatter.format(link.createdAt)}</td>

@@ -64,6 +64,7 @@ const canDelete = can(Astro.locals.role, "links.delete");
     <h1>{link?.title ?? "Посилання"}</h1>
     <div class="adm-actions">
       <a class="adm-chip" href="/admin/links">← До списку</a>
+      <a class="adm-chip" href={`${base}/created`}>QR-код</a>
       {canEdit && <a class="adm-chip" href={`${base}/edit`}>Редагувати</a>}
       {canDelete && <a class="adm-chip danger" href={`${base}/delete`}>Видалити</a>}
     </div>

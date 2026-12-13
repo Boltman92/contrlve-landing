@@ -1,11 +1,9 @@
 import type { APIContext } from "astro";
 import { trackLinkClick } from "../lib/analytics";
+import { isCodeShape } from "../lib/link-form";
 import { resolveLink } from "../lib/links";
 
 export const prerender = false;
-
-/** Same shape normalizeCode accepts, checked here so junk paths never reach the database. */
-const CODE_SHAPE = /^[a-z0-9-]{3,40}$/;
 
 /**
  * Short links: contrlve.com.ua/<code> -> the stored destination, UTM tags
@@ -25,7 +23,7 @@ export async function GET(context: APIContext): Promise<Response> {
   const home = new URL("/", context.url).href;
 
   const code = (context.params.code ?? "").toLowerCase();
-  if (!CODE_SHAPE.test(code)) return redirect(home);
+  if (!isCodeShape(code)) return redirect(home);
 
   // Deleted, unknown and any database failure all come back as null.
   const destination = await resolveLink(code);

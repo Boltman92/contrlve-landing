@@ -112,6 +112,18 @@ export const RESERVED_CODES: ReadonlySet<string> = new Set([
   "contact",
 ]);
 
+/**
+ * Whether a path segment could be a stored code at all (lowercase already).
+ * The catch-all route uses it to turn junk paths away without a database read.
+ */
+export function isCodeShape(code: string): boolean {
+  return (
+    code.length >= CUSTOM_CODE_MIN &&
+    code.length <= CUSTOM_CODE_MAX &&
+    /^[a-z0-9-]+$/.test(code)
+  );
+}
+
 export function isReservedCode(code: string): boolean {
   return RESERVED_CODES.has(code.toLowerCase());
 }

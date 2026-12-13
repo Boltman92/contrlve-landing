@@ -9,8 +9,6 @@
 
 export type Role = "admin" | "manager";
 
-export const ROLES: readonly Role[] = ["admin", "manager"];
-
 export function isRole(value: unknown): value is Role {
   return value === "admin" || value === "manager";
 }

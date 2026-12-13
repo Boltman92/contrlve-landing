@@ -10,6 +10,7 @@ import {
   RESERVED_CODES,
   buildFinalUrl,
   generateCode,
+  isCodeShape,
   isDestinationUrl,
   normalizeCode,
   parseLinkForm,
@@ -492,4 +493,13 @@ test("the preview reads rows and fields as typed, and never throws on a half-fil
   );
   assert.equal(previewFinalUrl("", NO_UTM, []), null);
   assert.equal(previewFinalUrl("javascript:alert(1)", NO_UTM, []), null);
+});
+
+test("only lowercase codes of the right length and characters are worth a lookup", () => {
+  for (const code of ["abc", "lviv-2011", "a".repeat(40), "-edge-"]) {
+    assert.equal(isCodeShape(code), true, code);
+  }
+  for (const code of ["", "ab", "a".repeat(41), "wp-admin.php", "UPPER", "a b", "код"]) {
+    assert.equal(isCodeShape(code), false, code);
+  }
 });

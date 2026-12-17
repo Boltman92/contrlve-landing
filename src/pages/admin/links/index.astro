@@ -1,7 +1,7 @@
 ---
 import AdminShell from "../../../components/AdminShell.astro";
 import ShortLink from "../../../components/ShortLink.astro";
-import { LinksUnavailableError, PAGE_SIZE, listCreators, listLinks } from "../../../lib/links";
+import { LinksUnavailableError, PAGE_SIZE, isLinkSort, listCreators, listLinks } from "../../../lib/links";
 import { loadClickTotals } from "../../../lib/link-stats";
 import { can } from "../../../lib/permissions";
 
@@ -10,6 +10,8 @@ export const prerender = false;
 const role = Astro.locals.role;
 const search = (Astro.url.searchParams.get("q") ?? "").slice(0, 120);
 const creator = (Astro.url.searchParams.get("creator") ?? "").slice(0, 60);
+const requestedSort = Astro.url.searchParams.get("sort");
+const sort = isLinkSort(requestedSort) ? requestedSort : "new";
 const requestedPage = Number(Astro.url.searchParams.get("page"));
 
 let list = { links: [] as Awaited<ReturnType<typeof listLinks>>["links"], total: 0, page: 1, pages: 1 };
@@ -18,6 +20,7 @@ try {
   list = await listLinks({
     search,
     creator,
+    sort,
     page: Number.isFinite(requestedPage) ? requestedPage : 1,
   });
 } catch (error) {
@@ -37,10 +40,11 @@ const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
   year: "2-digit",
 });
 
-function pageHref(page: number): string {
+function pageHref(page: number, pageSort = sort): string {
   const params = new URLSearchParams();
   if (search) params.set("q", search);
   if (creator) params.set("creator", creator);
+  if (pageSort !== "new") params.set("sort", pageSort);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
   return `/admin/links${query ? `?${query}` : ""}`;
@@ -74,8 +78,9 @@ const to = Math.min(list.total, list.page * PAGE_SIZE);
         ))
       }
     </select>
+    {sort !== "new" && <input type="hidden" name="sort" value={sort} />}
     <button class="adm-chip" type="submit">Шукати</button>
-    {filtered && <a class="adm-chip" href="/admin/links">Скинути</a>}
+    {(filtered || sort !== "new") && <a class="adm-chip" href="/admin/links">Скинути</a>}
   </form>
 
   {
@@ -96,9 +101,15 @@ const to = Math.min(list.total, list.page * PAGE_SIZE);
               <th>Коротке посилання</th>
               <th>Куди веде</th>
               <th>Автор</th>
-              <th>Створено</th>
-              <th class="num">Кліки</th>
-              <th class="num">7 днів</th>
+              <th aria-sort={sort === "new" ? "descending" : undefined}>
+                <a href={pageHref(1, "new")}>Створено{sort === "new" && " ↓"}</a>
+              </th>
+              <th class="num" aria-sort={sort === "clicks" ? "descending" : undefined}>
+                <a href={pageHref(1, "clicks")}>Кліки{sort === "clicks" && " ↓"}</a>
+              </th>
+              <th class="num" aria-sort={sort === "week" ? "descending" : undefined}>
+                <a href={pageHref(1, "week")}>7 днів{sort === "week" && " ↓"}</a>
+              </th>
               {(canEdit || canDelete) && <th />}
             </tr>
           </thead>

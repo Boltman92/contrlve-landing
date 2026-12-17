@@ -262,7 +262,19 @@ export interface LinkFilter {
   creator: string;
   /** 1-based. */
   page: number;
+  /** Defaults to newest first. */
+  sort?: LinkSort;
 }
+
+/** How the list is ordered: newest first, most clicks overall, or most clicks in the last 7 days. */
+export const LINK_SORTS = ["new", "clicks", "week"] as const;
+export type LinkSort = (typeof LINK_SORTS)[number];
+
+export function isLinkSort(value: string | null): value is LinkSort {
+  return LINK_SORTS.some((sort) => sort === value);
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface LinkPage {
   links: LinkRecord[];
@@ -318,12 +330,23 @@ export async function listLinks(filter: LinkFilter): Promise<LinkPage> {
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const page = Math.min(Math.max(1, Math.floor(filter.page) || 1), pages);
 
+    // Fixed strings only, never input. Clicks are counted per link in a
+    // subquery (idx_link_clicks_code_ts) so the sort covers every page.
+    const sort = filter.sort ?? "new";
+    const orderBy =
+      sort === "clicks"
+        ? "(SELECT COUNT(*) FROM link_clicks WHERE link_clicks.code = links.code) DESC, "
+        : sort === "week"
+          ? "(SELECT COUNT(*) FROM link_clicks WHERE link_clicks.code = links.code AND link_clicks.ts >= ?) DESC, "
+          : "";
+    const orderBinds = sort === "week" ? [Date.now() - WEEK_MS] : [];
+
     const { results } = await db
       .prepare(
         `SELECT * FROM links WHERE ${where}
-         ORDER BY created_at DESC, code ASC LIMIT ? OFFSET ?`,
+         ORDER BY ${orderBy}created_at DESC, code ASC LIMIT ? OFFSET ?`,
       )
-      .bind(...binds, PAGE_SIZE, (page - 1) * PAGE_SIZE)
+      .bind(...binds, ...orderBinds, PAGE_SIZE, (page - 1) * PAGE_SIZE)
       .all<LinkRow>();
 
     return { links: (results ?? []).map(toLink), total, page, pages };

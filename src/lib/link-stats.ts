@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { LinksUnavailableError } from "./links";
-import { RANGES, rangeStart } from "./stats";
+import { RANGES } from "./stats";
 import {
   bucketMsFor,
   bucketStart,
@@ -13,7 +13,7 @@ import {
  * Read side of link_clicks, mirroring stats.ts for events. Every aggregation
  * happens in SQLite and the pages render the results on the server, with no
  * client JavaScript and no charting library. Ranges (7/30/90/all) are shared
- * with /admin/stats (see RANGES and rangeStart in ./stats), plus the last day: see LINK_RANGES.
+ * with /admin/stats (see RANGES in ./stats), plus the last 1 and 3 days: see LINK_RANGES.
  */
 
 /** Column whitelist — these names are interpolated into SQL, so they can never come from input. */
@@ -48,9 +48,10 @@ export interface ClickTotals {
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** The ranges of the link stats page: those of /admin/stats plus the last 24 hours. */
+/** The ranges of the link stats page: those of /admin/stats plus the last 1 and 3 days. */
 export const LINK_RANGES = {
   "1": { label: "1 день", days: 1 },
+  "3": { label: "3 дні", days: 3 },
   ...RANGES,
 } as const;
 
@@ -72,13 +73,14 @@ function database(): D1Database {
 }
 
 /**
- * Clicks, unique clickers, a Kyiv-time timeline (hourly for 1 and 7 days, daily
+ * Clicks, unique clickers, a Kyiv-time timeline (hourly for 1, 3 and 7 days, daily
  * otherwise) and the breakdowns of one link over `range`.
  */
 export async function loadLinkStats(code: string, range: LinkRangeKey): Promise<LinkStats> {
   const db = database();
   const now = Date.now();
-  const since = range === "1" ? now - 24 * 60 * 60 * 1000 : rangeStart(range);
+  const { days } = LINK_RANGES[range];
+  const since = days === null ? 0 : now - days * 24 * 60 * 60 * 1000;
   const bucketMs = bucketMsFor(range);
   const offsetMs = kyivOffsetMs(now);
   // The timeline starts on a bucket boundary so its first bar is complete;

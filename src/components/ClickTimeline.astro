@@ -3,9 +3,10 @@ import { HOUR_MS, pointTitle, yAxis, type Timeline } from "../lib/timeline";
 
 /**
  * Server-rendered SVG line chart of clicks over time: a smooth line over a
- * gradient fill, whole-number gridlines, no client JS and no chart library.
- * Knows nothing about links, so any page with a `Timeline` can use it.
- * Hover a point for its dot and tooltip (an SVG <title>).
+ * gradient fill, whole-number gridlines, no chart library. Knows nothing about
+ * links, so any page with a `Timeline` can use it. Hover a point for its dot
+ * and a tooltip: an HTML bubble positioned by a few lines of client script
+ * from each point's `data-tip` and `data-x`/`data-y` (viewBox coordinates).
  */
 interface Props {
   timeline: Timeline;
@@ -13,9 +14,11 @@ interface Props {
   bucketMs: number;
   /** The UTC offset the buckets were built with, so the tooltips match the chart. */
   offsetMs: number;
+  /** Put the date in the tooltips of an hourly chart. Off for the 1-day range. */
+  withDate?: boolean;
 }
 
-const { timeline, bucketMs, offsetMs } = Astro.props;
+const { timeline, bucketMs, offsetMs, withDate = true } = Astro.props;
 const { points, ticks } = timeline;
 
 const WIDTH = 720;
@@ -76,6 +79,7 @@ const areaPath =
 const step = points.length < 2 ? plotWidth : plotWidth / (points.length - 1);
 ---
 
+<div class="click-timeline-wrap">
 <svg
   class="click-timeline"
   viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -111,8 +115,12 @@ const step = points.length < 2 ? plotWidth : plotWidth / (points.length - 1);
   {linePath && <path class="line" d={linePath}></path>}
   {
     points.map((point, index) => (
-      <g class="point">
-        <title>{pointTitle(point, bucketMs, offsetMs)}</title>
+      <g
+        class="point"
+        data-tip={pointTitle(point, bucketMs, offsetMs, withDate)}
+        data-x={round(coords[index][0])}
+        data-y={round(coords[index][1])}
+      >
         <rect
           class="hit"
           x={coords[index][0] - step / 2}
@@ -130,8 +138,64 @@ const step = points.length < 2 ? plotWidth : plotWidth / (points.length - 1);
     ))
   }
 </svg>
+<div class="tip" role="tooltip" hidden></div>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>(".click-timeline-wrap").forEach((wrap) => {
+    const svg = wrap.querySelector<SVGSVGElement>(".click-timeline");
+    const tip = wrap.querySelector<HTMLElement>(".tip");
+    if (!svg || !tip) return;
+
+    const show = (point: SVGGElement) => {
+      const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+      const svgBox = svg.getBoundingClientRect();
+      const wrapBox = wrap.getBoundingClientRect();
+      tip.textContent = point.dataset.tip ?? "";
+      tip.hidden = false;
+      // Centre above the dot, but keep the bubble inside the chart's width.
+      const half = tip.offsetWidth / 2;
+      const x = svgBox.left - wrapBox.left + Number(point.dataset.x) * scale;
+      const left = Math.min(Math.max(x, half), wrapBox.width - half);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${svgBox.top - wrapBox.top + Number(point.dataset.y) * scale}px`;
+    };
+
+    svg.querySelectorAll<SVGGElement>(".point").forEach((point) => {
+      point.addEventListener("pointerenter", () => show(point));
+      point.addEventListener("pointerleave", () => {
+        tip.hidden = true;
+      });
+    });
+  });
+</script>
 
 <style>
+  .click-timeline-wrap {
+    position: relative;
+  }
+
+  .tip {
+    position: absolute;
+    z-index: 2;
+    transform: translate(-50%, calc(-100% - 12px));
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: #1a1a1a;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .tip[hidden] {
+    display: none;
+  }
+
   .click-timeline {
     display: block;
     width: 100%;

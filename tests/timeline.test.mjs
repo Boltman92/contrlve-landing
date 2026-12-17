@@ -22,8 +22,9 @@ test("kyivOffsetMs is +2h in winter and +3h in summer", () => {
   assert.equal(kyivOffsetMs(Date.UTC(2026, 6, 1, 12)), SUMMER);
 });
 
-test("bucketMsFor: 7 days by the hour, the rest by the day", () => {
+test("bucketMsFor: 1, 3 and 7 days by the hour, the rest by the day", () => {
   assert.equal(bucketMsFor("1"), HOUR_MS);
+  assert.equal(bucketMsFor("3"), HOUR_MS);
   assert.equal(bucketMsFor("7"), HOUR_MS);
   for (const range of ["30", "90", "all"]) assert.equal(bucketMsFor(range), DAY_MS);
 });
@@ -155,6 +156,10 @@ test("tooltips: hourly range, daily range, partial bucket", () => {
   assert.equal(
     pointTitle({ start: Date.UTC(2026, 11, 16, 21), clicks: 1, partial: true }, HOUR_MS, WINTER),
     "16.12, 23:00–00:00 · 1 клік (неповна)",
+  );
+  assert.equal(
+    pointTitle({ start, clicks: 3, partial: false }, HOUR_MS, WINTER, false),
+    "14:00–15:00 · 3 кліки",
   );
   assert.equal(
     pointTitle({ start: Date.UTC(2026, 11, 16, 22), clicks: 5, partial: false }, DAY_MS, WINTER),

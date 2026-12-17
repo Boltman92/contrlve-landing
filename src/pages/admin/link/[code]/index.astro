@@ -20,7 +20,7 @@ export const prerender = false;
 
 const code = (Astro.params.code ?? "").toLowerCase();
 const requested = Astro.url.searchParams.get("range");
-const range: LinkRangeKey = isLinkRangeKey(requested) ? requested : "30";
+const range: LinkRangeKey = isLinkRangeKey(requested) ? requested : "1";
 
 let link: LinkRecord | null = null;
 let stats: LinkStats | null = null;
@@ -122,7 +122,12 @@ const canDelete = can(Astro.locals.role, "links.delete");
           {stats.totals.clicks === 0 && <p class="adm-empty">Поки що немає кліків.</p>}
           {
             stats.totals.clicks > 0 && stats.timeline.points.length > 0 && (
-              <ClickTimeline timeline={stats.timeline} bucketMs={bucketMs} offsetMs={offsetMs} />
+              <ClickTimeline
+                timeline={stats.timeline}
+                bucketMs={bucketMs}
+                offsetMs={offsetMs}
+                withDate={range !== "1"}
+              />
             )
           }
           <p class="adm-sub">

@@ -55,9 +55,9 @@ export function kyivOffsetMs(at: number): number {
   return wallAsUtc - Math.floor(at / 1000) * 1000;
 }
 
-/** The last day and the last 7 days are shown by the hour, everything longer by the day. */
+/** The last 1, 3 and 7 days are shown by the hour, everything longer by the day. */
 export function bucketMsFor(range: string): number {
-  return range === "1" || range === "7" ? HOUR_MS : DAY_MS;
+  return range === "1" || range === "3" || range === "7" ? HOUR_MS : DAY_MS;
 }
 
 /** Start of the bucket that contains `at`. Buckets are aligned to Kyiv wall-clock time. */
@@ -90,17 +90,19 @@ export function formatClicks(count: number): string {
   return `${count} ${clicksWord(count)}`;
 }
 
-/** Tooltip text of one bar. */
+/**
+ * Tooltip text of one bar. `withDate: false` leaves the date out of an hourly
+ * tooltip, for the 1-day range where the day is obvious.
+ */
 export function pointTitle(
   point: TimelinePoint,
   bucketMs: number,
   offsetMs: number,
+  withDate = true,
 ): string {
   const day = formatDayMonth(point.start, offsetMs);
-  const when =
-    bucketMs === HOUR_MS
-      ? `${day}, ${formatHour(point.start, offsetMs)}–${formatHour(point.start + bucketMs, offsetMs)}`
-      : day;
+  const hours = `${formatHour(point.start, offsetMs)}–${formatHour(point.start + bucketMs, offsetMs)}`;
+  const when = bucketMs === HOUR_MS ? (withDate ? `${day}, ${hours}` : hours) : day;
   return `${when} · ${formatClicks(point.clicks)}${point.partial ? " (неповна)" : ""}`;
 }
 

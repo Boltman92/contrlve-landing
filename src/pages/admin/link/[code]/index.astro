@@ -1,14 +1,18 @@
 ---
 import AdminShell from "../../../../components/AdminShell.astro";
+import ClickTimeline from "../../../../components/ClickTimeline.astro";
 import ShortLink from "../../../../components/ShortLink.astro";
 import { LinksUnavailableError, loadLink, type LinkRecord } from "../../../../lib/links";
 import {
   LINK_BREAKDOWNS,
+  LINK_RANGES,
+  isLinkRangeKey,
   loadLinkStats,
+  type LinkRangeKey,
   type LinkBreakdownKey,
   type LinkStats,
 } from "../../../../lib/link-stats";
-import { RANGES, isRangeKey, rangeStart, type RangeKey } from "../../../../lib/stats";
+import { bucketMsFor, HOUR_MS, kyivOffsetMs } from "../../../../lib/timeline";
 import { UTM_KEYS, utmParam } from "../../../../lib/link-form";
 import { can } from "../../../../lib/permissions";
 
@@ -16,14 +20,14 @@ export const prerender = false;
 
 const code = (Astro.params.code ?? "").toLowerCase();
 const requested = Astro.url.searchParams.get("range");
-const range: RangeKey = isRangeKey(requested) ? requested : "30";
+const range: LinkRangeKey = isLinkRangeKey(requested) ? requested : "30";
 
 let link: LinkRecord | null = null;
 let stats: LinkStats | null = null;
 let setupHint: string | null = null;
 try {
   link = await loadLink(code);
-  if (link) stats = await loadLinkStats(code, rangeStart(range));
+  if (link) stats = await loadLinkStats(code, range);
 } catch (error) {
   if (error instanceof LinksUnavailableError) setupHint = error.hint;
   else throw error;
@@ -31,14 +35,8 @@ try {
 if (!link && !setupHint) return new Response("Not Found", { status: 404 });
 
 const breakdownKeys = Object.keys(LINK_BREAKDOWNS) as LinkBreakdownKey[];
-const peakDay = Math.max(1, ...(stats?.timeline ?? []).map((point) => point.clicks));
-
-const dayFormatter = new Intl.DateTimeFormat("uk-UA", {
-  timeZone: "Europe/Kyiv",
-  day: "2-digit",
-  month: "2-digit",
-});
-const formatDay = (day: string) => dayFormatter.format(new Date(`${day}T12:00:00Z`));
+const bucketMs = bucketMsFor(range);
+const offsetMs = kyivOffsetMs(Date.now());
 
 const dateFormatter = new Intl.DateTimeFormat("uk-UA", {
   timeZone: "Europe/Kyiv",
@@ -97,12 +95,12 @@ const canDelete = can(Astro.locals.role, "links.delete");
         <div class="adm-head">
           <h2>Переходи</h2>
           <nav class="adm-ranges">
-            {(Object.keys(RANGES) as RangeKey[]).map((key) => (
+            {(Object.keys(LINK_RANGES) as LinkRangeKey[]).map((key) => (
               <a
                 href={`${base}?range=${key}`}
                 class:list={["adm-chip", { active: key === range }]}
               >
-                {RANGES[key].label}
+                {LINK_RANGES[key].label}
               </a>
             ))}
           </nav>
@@ -120,24 +118,16 @@ const canDelete = can(Astro.locals.role, "links.delete");
         </section>
 
         <section>
-          <h2>По днях</h2>
-          {stats.timeline.length === 0 && <p class="adm-empty">Поки що немає кліків.</p>}
-          {stats.timeline.length > 0 && (
-            <div class="adm-timeline">
-              {stats.timeline.map((point) => (
-                <div class="adm-day">
-                  <div class="adm-day-bar" title={`${point.clicks} кліків`}>
-                    <span
-                      class="adm-day-seg"
-                      style={`height:${Math.max(2, Math.round((point.clicks / peakDay) * 90))}px`}
-                    />
-                  </div>
-                  <span class="adm-day-label">{formatDay(point.day)}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          <p class="adm-sub">Дні рахуються за UTC. Боти й перегляд посилання в месенджерах не враховуються.</p>
+          <h2>{bucketMs === HOUR_MS ? "По годинах" : "По днях"}</h2>
+          {stats.totals.clicks === 0 && <p class="adm-empty">Поки що немає кліків.</p>}
+          {
+            stats.totals.clicks > 0 && stats.timeline.points.length > 0 && (
+              <ClickTimeline timeline={stats.timeline} bucketMs={bucketMs} offsetMs={offsetMs} />
+            )
+          }
+          <p class="adm-sub">
+            Час київський, кліки {bucketMs === HOUR_MS ? "по годинах" : "по днях"}. Боти й перегляд посилання в месенджерах не враховуються.
+          </p>
         </section>
 
         <section>

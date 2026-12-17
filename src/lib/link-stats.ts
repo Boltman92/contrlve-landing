@@ -1,11 +1,19 @@
 import { env } from "cloudflare:workers";
 import { LinksUnavailableError } from "./links";
+import { RANGES, rangeStart } from "./stats";
+import {
+  bucketMsFor,
+  bucketStart,
+  buildTimeline,
+  kyivOffsetMs,
+  type Timeline,
+} from "./timeline";
 
 /**
  * Read side of link_clicks, mirroring stats.ts for events. Every aggregation
  * happens in SQLite and the pages render the results on the server, with no
  * client JavaScript and no charting library. Ranges (7/30/90/all) are shared
- * with /admin/stats: see RANGES, isRangeKey and rangeStart in ./stats.
+ * with /admin/stats (see RANGES and rangeStart in ./stats), plus the last day: see LINK_RANGES.
  */
 
 /** Column whitelist — these names are interpolated into SQL, so they can never come from input. */
@@ -25,14 +33,9 @@ export interface LinkBreakdownRow {
   clicks: number;
 }
 
-export interface LinkTimelinePoint {
-  day: string;
-  clicks: number;
-}
-
 export interface LinkStats {
   totals: { clicks: number; clickers: number };
-  timeline: LinkTimelinePoint[];
+  timeline: Timeline;
   breakdowns: Record<LinkBreakdownKey, LinkBreakdownRow[]>;
 }
 
@@ -45,6 +48,18 @@ export interface ClickTotals {
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The ranges of the link stats page: those of /admin/stats plus the last 24 hours. */
+export const LINK_RANGES = {
+  "1": { label: "1 день", days: 1 },
+  ...RANGES,
+} as const;
+
+export type LinkRangeKey = keyof typeof LINK_RANGES;
+
+export function isLinkRangeKey(value: string | null): value is LinkRangeKey {
+  return value !== null && value in LINK_RANGES;
+}
+
 function database(): D1Database {
   const db = env.DB;
   if (!db) {
@@ -56,9 +71,19 @@ function database(): D1Database {
   return db;
 }
 
-/** Clicks, unique clickers, a per-day timeline and the breakdowns of one link since `since`. */
-export async function loadLinkStats(code: string, since: number): Promise<LinkStats> {
+/**
+ * Clicks, unique clickers, a Kyiv-time timeline (hourly for 1 and 7 days, daily
+ * otherwise) and the breakdowns of one link over `range`.
+ */
+export async function loadLinkStats(code: string, range: LinkRangeKey): Promise<LinkStats> {
   const db = database();
+  const now = Date.now();
+  const since = range === "1" ? now - 24 * 60 * 60 * 1000 : rangeStart(range);
+  const bucketMs = bucketMsFor(range);
+  const offsetMs = kyivOffsetMs(now);
+  // The timeline starts on a bucket boundary so its first bar is complete;
+  // the totals and breakdowns keep the exact `since`.
+  const timelineSince = since > 0 ? bucketStart(since, bucketMs, offsetMs) : 0;
 
   const breakdownKeys = Object.keys(LINK_BREAKDOWNS) as LinkBreakdownKey[];
   const breakdownStatements = breakdownKeys.map((column) =>
@@ -85,10 +110,11 @@ export async function loadLinkStats(code: string, since: number): Promise<LinkSt
         .bind(code, since),
       db
         .prepare(
-          `SELECT date(ts / 1000, 'unixepoch') AS day, COUNT(*) AS clicks
-           FROM link_clicks WHERE code = ? AND ts >= ? GROUP BY day ORDER BY day`,
+          `SELECT CAST((ts + ?) / ? AS INTEGER) AS bucket, COUNT(*) AS clicks
+           FROM link_clicks WHERE code = ? AND ts >= ?
+           GROUP BY bucket ORDER BY bucket`,
         )
-        .bind(code, since),
+        .bind(offsetMs, bucketMs, code, timelineSince),
       ...breakdownStatements,
     ]);
   } catch (error) {
@@ -109,7 +135,16 @@ export async function loadLinkStats(code: string, since: number): Promise<LinkSt
 
   return {
     totals: { clicks: totals?.clicks ?? 0, clickers: totals?.clickers ?? 0 },
-    timeline: rowsOf<LinkTimelinePoint>(1),
+    timeline: buildTimeline({
+      rows: rowsOf<{ bucket: number; clicks: number }>(1).map((row) => ({
+        start: row.bucket * bucketMs - offsetMs,
+        clicks: row.clicks,
+      })),
+      since: timelineSince,
+      now,
+      bucketMs,
+      offsetMs,
+    }),
     breakdowns: Object.fromEntries(
       breakdownKeys.map((key, index) => [key, rowsOf<LinkBreakdownRow>(2 + index)]),
     ) as Record<LinkBreakdownKey, LinkBreakdownRow[]>,
